@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-if not defined VSCMD_VER if not exist "target\ham25\vodka.exe" (
+if not defined VSCMD_VER if not exist "target\ham34\vodka.exe" (
     for /f "tokens=*" %%I in ('call "%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath') do call "%%I\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64
 )
 set "HAM_PYTHON=%LocalAppData%\Programs\Python\Python312\python.exe"
@@ -17,5 +17,5 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-echo Pronto. Abra HAM-VODKA-Lite.exe e escolha 46.
-pause
+echo Pronto. Selecione 60 ou 61 no painel.
+start "" "%~dp0HAM-VODKA-Lite.exe"

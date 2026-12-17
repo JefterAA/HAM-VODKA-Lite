@@ -1,3 +1,71 @@
+# HAM-VODKA-Lite 3.4 local | GTX 1650 de 4 GB
+
+## Campo e Cache em 17/12/2026
+
+Teste manual recomendado na 60 Campo 1080p. Atualizar o launcher, selecionar
+60 e aguardar 30 segundos após carregar. Repetir o trajeto da 55 por três
+minutos, incluindo grama à beira da pista e a ponte. Observar se objetos
+pequenos ou grama aparecem abruptamente, se as texturas demoram a carregar
+e se há pausas. Fechar normalmente. A 61 Cache 1080p permite isolar a mudança
+de distância. Para retornar à referência original, escolher a 55.
+
+### Evidência da 59
+
+Na sessão das 19h22, 36 intervalos elegíveis somaram 188,556 s a 10,78 FPS.
+A fila gráfica teve mediana de 90,11 ms. Nas 13 janelas de 7 mil desenhos
+ou mais, a mediana foi de 104,07 ms e a taxa de 9,23 FPS. Nessas janelas
+os desenhos com pixels 64ea0f3428db6a24 e 6539386abadf88c7 somaram mediana
+de 8,24 ms. A associação a vegetação vem de retired_shaders.rs. Não está
+comprovado que ambos respondam ao controle de grama. O pixel 3b8e20bfbc47af72
+teve mediana de 5,14 ms nas 19 janelas onde apareceu entre os mais caros.
+Seu material ainda é desconhecido. Nenhuma substituição aposentada foi reativada.
+
+A RAM livre caiu a 159 MiB. O máximo das três leituras de memória da placa
+nas janelas foi 4.518 MiB. Não prova falha de residência. Três pausas iniciais,
+nenhuma registrada após 15 s. O usuário fechou a janela. Houve aviso de
+suspensão incompleta, sem remoção registrada da GPU. A causa dos crashes
+anteriores permanece aberta. A meta de 25 FPS requer 40 ms por quadro.
+Estas mudanças tratam uma parte desse custo. Sem resultado em jogo da 3.4.
+
+### Implementação
+
+O patch cumulativo scripts/ham34-engine.patch parte da mesma exportação de
+4b2ce96 usada para a 55. Na comparação dos fontes extraídos com a 3.2,
+somente crates/larp-hle/src/settings.rs mudou. A 60 aplica HAM_DETAIL34=1
+na escala de distância de 20%. Multiplica a distância já ajustada da grama
+por 0,85 com piso 0,10 e o limiar de descarte por 1,08 com teto 4.
+Campos desligados ou com substituição explícita são preservados. A 61
+desliga o novo ajuste. A resolução de saída continua 1920×1080, FSR
+960×544, nitidez 0,4, Shore e Combined. Mesmos efeitos, texturas, proteção
+RT, filas, limiar 64, DRED e apresentação da 55. Sem geração de quadros.
+
+Na 60 e 61 a retenção de texturas ociosas passa de 64 para 48 MiB, a
+retenção de páginas de 64 para 32 MiB e o cache de descompressão de 96
+para 80 MiB. São limites de cache. A economia efetiva depende do uso e
+pode haver mais alocações ou descompressões.
+
+scripts/ham_profiles.json, ham_panel.py, ham_cpu.py e ham_metrics.py
+selecionam ham34 e registram os parâmetros. Conferir detail34,
+unchanged_detail34, unconfirmed_settings, comparison_55 e after_first_15s.
+A comparação por faixa de desenhos não iguala trajetos e a própria mudança
+de descarte pode alterar a faixa. Comparar também a média geral e as pausas.
+Testes de recarga e leitura em scripts/tests/test_ham_window.py.
+
+### Verificações da 3.4
+
+Backup target/ham-before-34.zip conferido, 59 perfis e ajustes comuns
+preservados. Patch reaplicado e comparado byte a byte. Build frozen em
+6 min 40 s com aviso do linker sobre vodka.lib e vodka.exp. Executável
+HAM-Lite-3.4 em target/ham34/vodka.exe com SHA-256
+`0F8BA56FFF28601A6AA0729FC397A14660774700CA4C9189DDA27C7668B1B41C`.
+Conferidos caminhos de 55, 60 e 61, assinaturas das quatro DLLs e cópias.
+Passaram 988 testes Rust e 56 Python. Dos 32 ignorados, sete passaram
+na placa em oito execuções, inclusive recuperação FSR Full HD e esperas.
+Restam 25 ignorados. Diagnóstico e 300 passagens sintéticas aprovados.
+Na simulação com cópia do log da 55 o comparador indicou diferença zero
+e recusou a 60 sem os marcadores. Não houve execução do jogo nem publicação.
+
+
 # HAM-VODKA-Lite 2.5 | GTX 1650 de 4 GB
 
 ## Candidata de 17/12/2026 para 25 FPS

@@ -167,10 +167,33 @@ def interval_ram(path, windows):
             "samples_below_2gib": sum(free < 2048 for free in available)}
 
 
+def paired_generation_runs(direct, fluid):
+    """Check the 53/54 controls before comparing original game frames."""
+    if direct["frame_generation_at_start"] != "off" or fluid["frame_generation_at_start"] != "2x":
+        return False
+    pacing = fluid["fsr_pacing"]
+    if direct["fsr_pacing"] or direct["fsr_contexts_mib"] or not pacing:
+        return False
+    if pacing["reports"] < 3 or not pacing["generated"] or not pacing["fsr_presents"] or pacing["failed"]:
+        return False
+    required = {"directional_shadow_quality": "low", "shadow_soft_shadows": "low",
+                "mirror_quality": "low", "particle_quality": "low",
+                "shadow_long_shadows": "off", "water_reflection_ssr": "off"}
+    def applied(run):
+        return {k: v["applied"] for k, v in run["effects_at_start"].items()}
+
+    for run in (direct, fluid):
+        if run["initial_draw_scale_pct"] != 20 or run["engine_build"] != "HAM-Lite-3.1":
+            return False
+    effects = applied(direct)
+    return required.items() <= effects.items() and effects == applied(fluid)
+
+
 def session_report(log):
     # Executed after the child exits. Isolated Python (-I) excludes scripts
     # from sys.path, so load only the local metrics module beside this file.
-    summarize = runpy.run_path(str(ROOT / "scripts/ham_metrics.py"))["summarize"]
+    metrics = runpy.run_path(str(ROOT / "scripts/ham_metrics.py"))
+    summarize = metrics["summarize"]
     windows = []
 
     def record(stamp, us):
@@ -185,11 +208,47 @@ def session_report(log):
         stats = summarize(source, min_draws=2000, on_interval=record)
     fields = ("intervals", "median_fps", "median_ms", "paired_present_reports",
               "present_fps", "reports_at_least_20fps", "reports_at_least_25fps", "present_seconds",
-              "median_of_present_p95_ms", "logged_hitches_ge_200ms", "sdr_correction_mode",
+              "median_of_present_p95_ms", "logged_hitches_ge_200ms", "sdr_correction_mode", "direct_sdr_recorded",
               "device_removed_logged", "removal_code", "partial_command", "max_pressure_seen", "fsr_max_render",
-              "indirect_profile_loaded", "engine_build", "relay", "removal_queue",
-              "effects_at_start", "median_draws", "fps_by_draw_count")
+              "indirect_profile_loaded", "engine_build", "upload_batches", "fsr_pacing", "relay", "removal_queue",
+              "effects_at_start", "median_draws", "fps_by_draw_count", "traffic_hook_warning",
+              "timed_reports", "median_prepare_ms", "median_host_gpu_ms", "peak_sampled_card_mib",
+              "card_in_windows", "fsr_contexts_mib", "frame_generation_at_start",
+              "fsr_max_upscale", "output_size",
+              "after_first_15s", "sharpening_at_start", "traffic_at_start", "reports_25fps_p95_40ms")
     data = {key: stats[key] for key in fields}
+    if "-timing33-" in log.name:
+        for key in ("gpu_reports", "gpu_top_ms_when_reported", "graphics_queue_median_ms"):
+            data[key] = stats[key]
+    # Treat a requested display mode and the observed swap chain separately.
+    for marker, internal, curve in (("-field34-", "960x544", "Shore"),
+                                    ("-cache34-", "960x544", "Shore"),
+                                    ("-direct33-", "960x544", "Shore"),
+                                    ("-timing33-", "960x544", "Shore"),
+                                    ("-shore32-", "960x544", "Shore"),
+                                    ("-light32-", "800x448", "Shore"),
+                                    ("-control32-", "960x544", "Curve")):
+        if marker in log.name:
+            expected = dict(engine_build="HAM-Lite-3.4" if marker.endswith("34-") else "HAM-Lite-3.3" if marker.endswith("33-") else "HAM-Lite-3.2", output_size="1920x1080",
+                            fsr_max_render=internal, fsr_max_upscale="1920x1080",
+                            sdr_correction_mode=curve, frame_generation_at_start="off",
+                            indirect_profile_loaded="combined")
+            if marker.endswith("33-"):
+                expected["direct_sdr_recorded"] = True
+            data["unconfirmed_settings"] = [k for k, v in expected.items() if data[k] != v]
+            if marker.endswith("34-"):
+                data["detail34"] = stats["detail34"]
+                if marker == "-field34-":
+                    for field in ("grass_lod", "small_cull_threshold"):
+                        if field not in stats["detail34"]:
+                            data["unconfirmed_settings"].append(field)
+                    data["unchanged_detail34"] = [k for k, v in stats["detail34"].items()
+                                                  if v["before"] == v["after"]]
+                elif stats["detail34"]:
+                    data["unconfirmed_settings"].append("detail34")
+            if data["effects_at_start"].get("water_reflection_ssr", {}).get("applied") != "on":
+                data["unconfirmed_settings"].append("water_reflection_ssr")
+            break
     worst = stats["worst_logged_hitch"]
     data["worst_pause_ms"] = None if not worst else {
         name: worst[name] for name in ("dt_ms", "gpu_wait_ms", "thin_wait_ms", "pso_wait_ms")}
@@ -199,6 +258,63 @@ def session_report(log):
     except (OSError, UnicodeError, csv.Error):
         pass
     data["last_card_mib"] = next(reversed(stats["memory_samples_mib"]), None)
+    # The 51 trial needs both controls. Only 50 isolates the fog setting.
+    comparisons = {
+        "-field34-": [("shore32", 55)],
+        "-cache34-": [("shore32", 55)],
+        "-direct33-": [("shore32", 55)],
+        "-city26-": [("balance25", 46)],
+        "-detail26-": [("city26", 48)],
+        "-crisp27-": [("city26", 48)],
+        "-direct31-": [("engine30", 52), ("fluid31", 54)],
+        "-fluid31-": [("engine30", 52), ("direct31", 53)],
+        "-engine30-": [("city26", 48), ("crisp27", 50)],
+        "-mist28-": [("city26", 48), ("crisp27", 50)],
+    }
+    marker = next((key for key in comparisons if key in log.name), None)
+    for base, number in comparisons.get(marker, []):
+        field = f"comparison_{number}"
+        stamp = log.name.split(marker, 1)[1]
+        candidates = [(p.name.split(f"-{base}-", 1)[1], p)
+                      for p in log.parent.glob(f"ham-*-{base}-*.log")]
+        previous = max((item for item in candidates if item[0] < stamp), default=None)
+        data[field] = None
+        if number == 55 and data.get("unconfirmed_settings"):
+            continue
+        if not previous:
+            continue
+        try:
+            with previous[1].open(encoding="utf-8-sig", errors="replace") as source:
+                reference = summarize(source, min_draws=2000)
+            if marker in ("-direct31-", "-fluid31-"):
+                if any(r["sharpening_at_start"] != 0.4 or r["traffic_at_start"] != 0.25
+                       for r in [reference, stats]):
+                    continue
+                if number in (53, 54):
+                    direct, fluid = (reference, stats) if number == 53 else (stats, reference)
+                    if not paired_generation_runs(direct, fluid):
+                        continue
+                elif (reference["engine_build"], stats["engine_build"]) != ("HAM-Lite-3.0", "HAM-Lite-3.1"):
+                    continue
+            if marker in ("-crisp27-", "-mist28-", "-engine30-") and (
+                reference["sharpening_at_start"] != (0.4 if number == 50 else 0.2)
+                or stats["sharpening_at_start"] != 0.4
+                or reference["traffic_at_start"] != 0.25 or stats["traffic_at_start"] != 0.25
+            ):
+                continue
+            if marker == "-mist28-":
+                fog = stats["effects_at_start"].get("volumetrics_quality", {})
+                if fog.get("applied") != "medium" or fog.get("original") == "medium":
+                    continue
+                if "volumetrics_quality" in reference["effects_at_start"]:
+                    continue
+            comparison = metrics["compare_load"](reference, stats, detail=marker == "-detail26-",
+                                                  engine_trial=marker == "-engine30-" or number in (52, 55))
+            if comparison:
+                comparison["reference_session"] = previous[0].removesuffix(".log")
+                data[field] = comparison
+        except (OSError, ValueError):
+            continue
     with log.with_suffix(".summary.json").open("x", encoding="utf-8") as out:
         json.dump(data, out, indent=2)
 
@@ -210,7 +326,7 @@ def run():
         return 1
     log = ROOT / env["LOG"]
     engine = env.get("HAM_ENGINE", "ham8")
-    if engine not in ("ham8", "ham15", "ham17", "ham18", "ham19", "ham21", "ham22", "ham25"):
+    if engine not in ("ham8", "ham15", "ham17", "ham18", "ham19", "ham21", "ham22", "ham25", "ham30", "ham31", "ham32", "ham33", "ham34"):
         return 1
     cmd = [ROOT / "target" / engine / "vodka.exe", "run", "--execute", "--console", "series-s",
            "--card-budget", env["HAM_CARD_MB"], "--stream-budget", "2048", game]

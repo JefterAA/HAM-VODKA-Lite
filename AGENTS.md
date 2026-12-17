@@ -1,5 +1,19 @@
 # HAM-VODKA-Lite
 
+## 3.4 local em 17/12/2026
+
+Após Atualizar selecionar 60 Campo 1080p. Comparar com 55 intacta
+e 61 Cache 1080p. Manter o jogo fechado até teste do usuário.
+Backup target/ham-before-34.zip verificado. Seguir a receita da 3.3
+em extração nova usando apenas scripts/ham34-engine.patch, identificador
+HAM-Lite-3.4 e destino target/ham34. Base 55, sem o caminho SDR da 58.
+Passaram build, 988 testes Rust, sete adicionais na placa, 56 Python,
+diagnóstico e 300 passagens sintéticas. Restam 25 ignorados.
+Verificar detail34 e unchanged_detail34 em RELATORIO-FINAL.md e no resumo.
+
+
+# HAM-VODKA-Lite
+
 ## Objetivo e ambiente
 
 O fork JefterAA/HAM-VODKA-Lite parte de skuza-oss/vodka v0.7.0 (`ad61e45`).

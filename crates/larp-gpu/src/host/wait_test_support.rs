@@ -128,3 +128,41 @@ fn wait_for_marker(fence: &ID3D12Fence, value: u64) {
         std::thread::sleep(Duration::from_millis(1));
     }
 }
+
+#[test]
+#[ignore = "requires D3D12 copy queue, run alone"]
+fn ham30_uploads_on_device() {
+    let host = host().expect("D3D12");
+    println!("HAM30 adapter {}", adapter_name(host));
+    let _lock = host.submitted.lock().unwrap();
+    let (source, ptr) = host.upload_buffer(Pool::Upload, 4096).unwrap();
+    let dest = host.read_back_buffer(Pool::ReadBack, 4096).unwrap();
+    let fence: ID3D12Fence = unsafe { host.device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.unwrap();
+    let mut batch = CopyBatch::new();
+    for step in 1_u64..=32 {
+        let pattern: [u8; 4096] = std::array::from_fn(|i| (i * 31 + i / 256 + step as usize) as u8);
+        // No write until the previous copy has completed.
+        unsafe { std::ptr::copy_nonoverlapping(pattern.as_ptr(), ptr, pattern.len()) };
+        for (i, class) in [CopyClass::Heap, CopyClass::Pieces, CopyClass::Object, CopyClass::Taken].into_iter().enumerate() {
+            let at = i as u64 * 1024;
+            batch.record(host, &[CopyUp { class, to: &dest, from: &source, at, offset: at, len: 1024 }], i != 0);
+            if !ham_batch_uploads() {
+                batch.flush(host, step);
+            }
+        }
+        batch.flush(host, step);
+        host.signal_copies();
+        unsafe { host.copy_queue.Signal(&fence, step) }.unwrap();
+        wait_for_marker(&fence, step);
+        let mut mapped = std::ptr::null_mut();
+        unsafe {
+            dest.Map(0, None, Some(&mut mapped)).unwrap();
+            assert_eq!(std::slice::from_raw_parts(mapped.cast::<u8>(), pattern.len()), pattern);
+            dest.Unmap(0, Some(&D3D12_RANGE { Begin: 0, End: 0 }));
+        }
+    }
+    assert_eq!(HAM_COPY_DRAINS.load(Ordering::Relaxed), 128);
+    let lists = HAM_COPY_BATCHES.load(Ordering::Relaxed);
+    println!("HAM30 uploads drains=128 lists={lists} enabled={}", ham_batch_uploads());
+    assert_eq!(lists, if ham_batch_uploads() { 32 } else { 128 });
+}

@@ -80,7 +80,13 @@ float4 texel(Corner c) : SV_Target {
 
     // HAM VODKA Lite - Experimental Shadow Lift.
     // Applied only when explicitly enabled for an SDR non-blended plane.
-    if ((flags & 16u) != 0u) {
+    if ((flags & 32u) != 0u) {
+        col.rgb = ham_shore(col.rgb,
+            plane.SampleLevel(stretch, c.uv, 0, int2(-1, 0)).rgb,
+            plane.SampleLevel(stretch, c.uv, 0, int2(1, 0)).rgb,
+            plane.SampleLevel(stretch, c.uv, 0, int2(0, -1)).rgb,
+            plane.SampleLevel(stretch, c.uv, 0, int2(0, 1)).rgb);
+    } else if ((flags & 16u) != 0u) {
         // Explicit offsets avoid quad-dependent gradients on staircase edges.
         float3 l = plane.SampleLevel(stretch, c.uv, 0, int2(-1, 0)).rgb;
         float3 r = plane.SampleLevel(stretch, c.uv, 0, int2(1, 0)).rgb;
@@ -491,6 +497,7 @@ pub(crate) enum Correction {
     Lift(f32),
     Curve,
     Clear,
+    Shore,
 }
 
 impl Correction {
@@ -500,6 +507,7 @@ impl Correction {
         }
         match self {
             Self::Curve => (8, 0.0),
+            Self::Shore => (32, 0.0),
             Self::Clear => (16, 0.0),
             Self::Lift(amount) => (4, amount),
             Self::Off => (0, 0.0),
@@ -511,6 +519,7 @@ pub(crate) fn ham_correction() -> Correction {
     static SETTING: OnceLock<Correction> = OnceLock::new();
     *SETTING.get_or_init(|| {
         match std::env::var("HAM_SDR_CURVE").as_deref() {
+            Ok("3") => return Correction::Shore,
             Ok("2") => return Correction::Clear,
             Ok("1") => return Correction::Curve,
             _ => {}
@@ -528,7 +537,7 @@ mod correction_tests {
 
     #[test]
     fn corrections_only_apply_to_non_blended_sdr() {
-        for correction in [Off, Lift(0.025), Curve, Clear] {
+        for correction in [Off, Lift(0.025), Curve, Clear, Shore] {
             for (hdr, blend) in [(true, false), (false, true), (true, true)] {
                 assert_eq!(correction.params(hdr, blend), (0, 0.0));
             }
@@ -536,6 +545,7 @@ mod correction_tests {
         assert_eq!(Off.params(false, false), (0, 0.0));
         assert_eq!(Lift(0.025).params(false, false), (4, 0.025));
         assert_eq!(Curve.params(false, false), (8, 0.0));
+        assert_eq!(Shore.params(false, false), (32, 0.0));
         assert_eq!(Clear.params(false, false), (16, 0.0));
     }
 }

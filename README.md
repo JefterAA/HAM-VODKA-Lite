@@ -1,61 +1,35 @@
-# HAM-VODKA-Lite 2.5 para Windows 11
+# HAM-VODKA-Lite 3.4 para Windows 11
 
-[Baixar ZIP do código e instalador](https://github.com/JefterAA/HAM-VODKA-Lite/archive/refs/heads/codex/ham-lite-2.5.zip)
+[Baixar o ZIP com instalador e código-fonte](https://github.com/JefterAA/HAM-VODKA-Lite/archive/refs/heads/codex/ham-lite-3.4.zip)
 
-Versão experimental para GTX 1650 de 4 GB em 720p. A meta de 25 FPS
-equivale a 40 ms por quadro. O desempenho real desta versão ainda precisa
-ser medido no jogo. As três sessões anteriores ficaram entre 11,96 e
-14,59 FPS com cargas diferentes.
+O assistente compila o HAM e cria o launcher. Use uma cópia local autorizada
+do jogo. O pacote não inclui o jogo, licenças de jogo ou arquivos de usuário.
 
 ## Primeira instalação
 
-O ZIP contém os fontes e um assistente para compilar o motor. Reserve espaço
-para o compilador, dependências e arquivos temporários. Use uma pasta curta
-e nova, por exemplo `C:\HAM25`. Preserve sua instalação anterior.
+1. Instale Python 3.12 x64 por usuário no local padrão com Tk, Rust via rustup
+   para MSVC x64 e Visual Studio 2022 Build Tools com C++ para desktop e
+   Windows SDK 10.0.26100.0.
+2. Extraia o ZIP inteiro em uma pasta nova e curta, como `C:\HAM34`.
+3. Abra **PREPARAR-HAM.cmd**. Mantenha a janela aberta durante a compilação.
+   A primeira execução usa internet para baixar dependências e os runtimes
+   D3D12 e FSR com conferência de hashes. Pode levar vários minutos.
+4. Selecione o executável da sua cópia local. O caminho fica salvo somente
+   nesta pasta em `.ham-game.local.txt`. O painel abre sem iniciar o jogo.
+5. Selecione **60 Campo 1080p** ou **61 Cache 1080p** e clique em Iniciar.
+   Nas próximas vezes abra **HAM-VODKA-Lite.exe**. Atualizar recarrega
+   os arquivos locais. Para trocar o caminho, renomeie o arquivo de caminho
+   e execute o assistente novamente.
 
-1. Instale Python 3.12 x64 por usuário no caminho padrão, com Tk e a opção
-   de adicionar ao PATH. Instale Rust via rustup para MSVC x64, Visual Studio
-   2022 Build Tools com C++ para desktop e Windows SDK 10.0.26100.0.
-2. Extraia o ZIP inteiro. Abra **PREPARAR-HAM.cmd**. A primeira execução
-   usa internet para obter o Rust 1.98.1, dependências do Cargo.lock e os
-   runtimes D3D12 e FSR com verificação de hash. A compilação pode demorar.
-   Se uma política impedir scripts PowerShell, mantenha a proteção e consulte
-   o administrador do computador.
-3. Na janela de seleção, indique o executável de sua cópia autorizada.
-   O caminho fica em `.ham-game.local.txt` no seu computador. O instalador
-   termina sem abrir o jogo.
-4. Abra **HAM-VODKA-Lite.exe** e escolha **46 — Equilíbrio 25**. A instalação
-   nova oferece 46 e 47. O botão Atualizar recarrega os arquivos locais.
-   Ele não baixa versões do GitHub.
+Ambas usam Full HD com FSR. A 60 reduz detalhes distantes da grama. Use a
+61 para preservar as distâncias da 55. O pacote compila apenas o motor 3.4.
+Os perfis históricos exigem motores anteriores e ficam ocultos na instalação
+limpa. Na GTX 1650 de 4 GB a 60 teve média de 10,68 FPS em uma sessão.
+25 FPS continuam sendo uma meta experimental.
 
-## Comparação
-
-**46** mantém a saída 1280×720, FSR 0,50 e iluminação Combined. A nitidez
-passa de 0,1 para 0,2. A distância da grama é multiplicada por 0,75 antes
-dos limites do motor. Sombras da grama ficam em baixo, sombras de partículas
-e tesselação de árvores são desligadas. Pode haver vegetação aparecendo
-mais perto e mais serrilhado.
-
-**47 — Controle 25** usa o mesmo motor com a imagem da 43. Serve para
-comparar sem os ajustes de vegetação, sombras e nitidez da 46.
-
-Aguarde 30 segundos após carregar. Observe o corredor, o piso, as janelas
-e a vegetação. Dirija pela mesma rua por três a cinco minutos em cada perfil.
-Feche normalmente. Os resumos em `logs/*.summary.json` mostram a média por
-apresentações, intervalos que chegaram a 25 FPS, pausas e falhas de GPU.
-Não compartilhe logs brutos sem revisar os dados pessoais.
-
-O instalador não inclui jogos, saves, arquivos privados ou DLLs. A placa
-alvo não tem o DXR exigido por alguns efeitos. Os shaders alternativos
-podem apresentar diferenças visuais. Consulte [o relatório](RELATORIO-FINAL.md)
-e a [licença GPL](LICENSE).
-
----
-
-## Documentação do VODKA original
-
-As instruções abaixo descrevem o projeto de origem. Para a edição HAM
-use o instalador acima.
+Se houver erro, confira os requisitos e a conexão e execute novamente o
+assistente. Mantenha as proteções do Windows. Consulte a licença e os créditos
+do projeto original abaixo.
 
 
 # VODKA
@@ -124,7 +98,7 @@ $env:LARP_MFG_UNLOCKER = Join-Path $PWD.Path 'mfg\MFGUnlocker.dll'
 $env:LARP_FSR_PATH = Join-Path $PWD.Path 'fsr'
 $env:LARP_RESOLUTION = '1920x1080'
 $env:LARP_FRAME_RATE = '60'
-.\vodka.exe run 'F:\Games\Xbox Series Title\game_scarlett_master.exe' --execute --console series-s
+.\vodka.exe run 'F:\Games\Xbox Series Title\title.exe' --execute --console series-s
 ```
 
 Run `.\vodka.exe config` to see the active data and cache paths. On Windows they default to `%LOCALAPPDATA%\larp\data` and `%LOCALAPPDATA%\larp\cache`. If a `data` or `cache` folder already exists beside `vodka.exe`, as in a portable installation, that folder is used instead, and the launcher picks it up on first run too. Set `LARP_DATA_DIR` and `LARP_CACHE_DIR` to use other locations outside the source checkout.

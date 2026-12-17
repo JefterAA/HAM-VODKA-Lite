@@ -834,6 +834,27 @@ fn is_draw_scale_controlled(key: &str) -> bool {
 }
 
 // Only change the grass radius, leaving buildings and object culling alone.
+// HAM 3.4: adjust distant grass and tiny-object rejection independently
+// of the main model LOD. Preserve disabled fields and existing bounds.
+fn ham_detail34(grass: bool, value: f64, enabled: bool) -> f64 {
+    if !enabled || value <= 0.0 { return value; }
+    if grass { (value * 0.85).max(0.10) } else { (value * 1.08).min(4.0) }
+}
+
+#[test]
+fn ham_detail34_limits() {
+    for x in [0.0, 0.10, 0.15, 2.0, 4.0] {
+        for grass in [true, false] {
+            assert_eq!(ham_detail34(grass, x, false), x);
+        }
+    }
+    assert_eq!(ham_detail34(true, 0.0, true), 0.0);
+    assert_eq!(ham_detail34(true, 0.10, true), 0.10);
+    assert_eq!(ham_detail34(true, 0.15, true), 0.1275);
+    assert_eq!(ham_detail34(false, 2.0, true), 2.16);
+    assert_eq!(ham_detail34(false, 3.9, true), 4.0);
+}
+
 fn ham_grass_distance(base: f64, scale: f64, trim: bool) -> f64 {
     let factor = if trim { 0.75 } else { 1.0 };
     (base * scale * factor).clamp(0.10, 4.0)
@@ -892,6 +913,18 @@ unsafe fn apply_draw_scale(block: *mut u8, opts: &[Opt], scale: Option<f64>) {
             },
         };
         // SAFETY: `o.def.target` is a valid `Target::Field` within `BLOCK_SIZE` bytes of `block`.
+        let val = if scale == Some(0.20) && matches!(o.def.key, "grass_lod" | "small_cull_threshold")
+            && std::env::var("HAM_DETAIL34").as_deref() == Ok("1") {
+            let grass = o.def.key == "grass_lod";
+            let adjusted = ham_detail34(grass, val, true);
+            static GRASS: std::sync::Once = std::sync::Once::new();
+            static CULL: std::sync::Once = std::sync::Once::new();
+            (if grass { &GRASS } else { &CULL }).call_once(|| {
+                eprintln!("HAM34 {} {val} -> {adjusted}", o.def.key);
+            });
+            adjusted
+        } else { val };
+        // SAFETY: same validated settings field as above.
         unsafe { put(block, o.def.target, val) };
     }
 }

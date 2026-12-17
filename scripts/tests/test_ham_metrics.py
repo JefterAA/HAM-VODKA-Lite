@@ -1,6 +1,91 @@
 import unittest
 
-from scripts.ham_metrics import summarize
+from scripts.ham_metrics import summarize, compare_load
+
+
+class ComparisonTests(unittest.TestCase):
+    def test_full_hd_comparison_requires_matching_quality(self):
+        ref = dict(engine_build="HAM-Lite-3.2", device_removed_logged=False,
+                   output_size="1920x1080", fsr_max_upscale="1920x1080", fsr_max_render="960x544",
+                   sdr_correction_mode="Shore", indirect_profile_loaded="combined",
+                   frame_generation_at_start="off", sharpening_at_start=0.4, traffic_at_start=0.25,
+                   effects_at_start={"water_reflection_ssr": {"applied": "on"}},
+                   fps_by_draw_count={"5000-6999": dict(reports=4, seconds=20, present_fps=12)})
+        seen = summarize(["HAM SDR scene correction recorded direct_sdr=true correction=Shore"])
+        self.assertTrue(seen["direct_sdr_recorded"])
+        trial = ref | dict(engine_build="HAM-Lite-3.3", direct_sdr_recorded=True)
+        self.assertEqual(compare_load(ref, trial, engine_trial=True)["delta_fps"], 0)
+        for change in (dict(device_removed_logged=True), dict(fsr_max_render="800x448"),
+                       dict(direct_sdr_recorded=False), dict(effects_at_start={}),
+                       dict(output_size="1280x720"), dict(frame_generation_at_start="2x")):
+            self.assertIsNone(compare_load(ref, trial | change, engine_trial=True))
+
+    def test_first_fifteen_seconds_do_not_hide_initial_pauses(self):
+        log = []
+        for end, frames in [(5, 40), (16, 45), (21, 60), (26, 70)]:
+            log += [f"times between presents over {frames} frames: shortest 10, 95th percentile 90, total interval 5000000 us",
+                    f"2026-12-17T04:30:{end:02d}Z larp_gpu::host: 12.0 fps, 83.3 ms/frame, 5100 draws/frame"]
+        for second in (1, 14, 15, 24):
+            log.append(f"2026-12-17T04:30:{second:02d}Z hitch: frame interval exceeded threshold dt_ms=210 draws=5100")
+        stats = summarize(log, min_draws=2000)
+        self.assertEqual(stats["logged_hitches_ge_200ms"], 4)
+        self.assertEqual(stats["after_first_15s"], dict(reports=2, seconds=10.0,
+                                                       present_fps=13.0, logged_hitches_ge_200ms=2,
+                                                       hitches_in_windows=1, hitches_per_minute_in_windows=6.0,
+                                                       worst_hitch_in_windows_ms=210))
+        self.assertIsNone(summarize(log, tail=1)["after_first_15s"])
+        self.assertIsNone(summarize(log[:4])["after_first_15s"])
+
+    def test_hitch_rate_ignores_gaps_and_unpaired_tail(self):
+        log = []
+        for end in (5, 20, 25, 35):
+            log += ["times between presents over 70 frames: shortest 10, 95th percentile 90, total interval 5000000 us",
+                    f"2026-12-17T04:30:{end:02d}Z larp_gpu::host: 14.0 fps, 71.4 ms/frame, 5100 draws/frame"]
+        self.assertIsNone(summarize(log)["after_first_15s"]["worst_hitch_in_windows_ms"])
+        for second, ms in ((15, 200), (20, 230), (27, 900), (35, 850), (38, 1000)):
+            log.append(f"2026-12-17T04:30:{second:02d}Z hitch: frame interval exceeded threshold dt_ms={ms} draws=5100")
+        stats = summarize(log, min_draws=2000)
+        after = stats["after_first_15s"]
+        self.assertEqual(after["logged_hitches_ge_200ms"], 5)
+        self.assertEqual(after["hitches_in_windows"], 2)
+        self.assertEqual(after["hitches_per_minute_in_windows"], 8.0)
+        self.assertEqual(after["worst_hitch_in_windows_ms"], 230)
+        self.assertEqual(stats["worst_logged_hitch"]["dt_ms"], 1000)
+
+    def test_uses_shared_exposure_and_excludes_sparse_bands(self):
+        def band(fps, seconds, n=5):
+            return dict(present_fps=fps, seconds=seconds, reports=n)
+        before = dict(engine_build="HAM-Lite-2.5", device_removed_logged=False,
+                      fsr_max_render="640x368", indirect_profile_loaded="combined",
+                      sdr_correction_mode="Curve", fps_by_draw_count={
+                          "2000-4999": band(16, 80), "5000-6999": band(15, 50),
+                          "7000+": band(10, 10, 2)})
+        trial = before | {"fps_by_draw_count": {
+            "2000-4999": band(18, 25), "5000-6999": band(14, 100), "7000+": band(12, 40)}}
+        motor = trial | {"engine_build": "HAM-Lite-3.0"}
+        self.assertIsNone(compare_load(before, motor))
+        self.assertIsNone(compare_load(before, trial, engine_trial=True))
+        self.assertEqual(compare_load(before, motor, engine_trial=True), compare_load(before, trial))
+        result = compare_load(before, trial)
+        self.assertEqual(result["matched_seconds"], 75)
+        self.assertEqual(result["delta_fps"], 0)
+        self.assertNotIn("7000+", result["bands"])
+        for diff in ({"traffic_hook_warning": True}, {"engine_build": "other"},
+                     {"fsr_max_render": None}, {"device_removed_logged": True},
+                     {"fps_by_draw_count": {}}):
+            self.assertIsNone(compare_load(before, trial | diff))
+
+    def test_timing_pairs_and_hook_warnings(self):
+        log = ["times between presents over 40 frames: shortest 20, 95th percentile 90, total interval 3000000 us",
+               "larp_gpu::host: 13.3 fps, 75.0 ms/frame (12.1 ms preparing: copies 0.1 ms; 60.4 ms on the GPU), 5100 draws/frame",
+               "card memory summary card_mb=4000", "card memory summary card_mb=3500",
+               "hook: traffic population hooks incomplete (1 of 2 placed)"]
+        stats = summarize(log)
+        self.assertEqual(stats["peak_sampled_card_mib"], 4000)
+        self.assertEqual(stats["median_prepare_ms"], 12.1)
+        self.assertEqual(stats["median_host_gpu_ms"], 60.4)
+        self.assertTrue(stats["traffic_hook_warning"])
+        self.assertEqual(summarize(log + [log[1]], tail=1)["timed_reports"], 0)
 
 
 def report(entries):
@@ -11,6 +96,63 @@ def report(entries):
 
 
 class MetricsTests(unittest.TestCase):
+    def test_filter_gpu_reports_by_preceding_frame(self):
+        lines = []
+        for draws, ms in [(400, 9), (2800, 3), (100, 8)]:
+            lines += [f"larp_gpu::host: 12.0 fps, 83.3 ms/frame, {draws} draws/frame",
+                      report(f"draws: pixel example {ms}.000 (1.0, 2.000)")]
+        stats = summarize(lines, min_draws=2000)
+        self.assertEqual(stats["gpu_reports"], 1)
+        self.assertEqual(stats["gpu_top_ms_when_reported"], [("draws: pixel example", 3.0, 1)])
+
+    def test_card_samples_match_only_eligible_timestamps(self):
+        log = [f"2026-12-17T11:10:{second:02d}Z card memory summary card_mb={value}"
+               for second, value in [(1, 4096), (5, 3100), (7, 3200), (10, 4000)]]
+        log += ["card memory summary card_mb=4021",
+                "times between presents over 70 frames: shortest 10, 95th percentile 90, total interval 5000000 us",
+                "2026-12-17T11:10:10Z larp_gpu::host: 14.0 fps, 71.4 ms/frame, 4000 draws/frame"]
+        stats = summarize(log, min_draws=2000)
+        self.assertEqual(stats["peak_sampled_card_mib"], 4096)
+        self.assertEqual(stats["card_in_windows"], dict(samples=2, peak_mib=3200, median_mib=3150))
+        self.assertIsNone(summarize(log, tail=1)["card_in_windows"])
+        self.assertEqual(summarize(log[-3:])["card_in_windows"]["samples"], 0)
+        self.assertIsNone(summarize(log[-3:])["card_in_windows"]["peak_mib"])
+
+    def test_context_memory_is_not_summed_or_counted_as_card_sample(self):
+        log = [f"FSR frame generation: context made version=3.1.6 card_memory_mb={v}"
+               for v in (62, 0, 63)]
+        stats = summarize(log)
+        self.assertEqual(stats["fsr_contexts_mib"], [62, None, 63])
+        self.assertIsNone(stats["peak_sampled_card_mib"])
+
+    def test_fsr_rate_counts_present_calls_only(self):
+        def window(t, title, gen, shows, draws=4000):
+            return [f"2026-12-17T08:10:{t:02d}Z HAM31 FSR title={title} generated={gen} presented={shows} failed=0",
+                    "times between presents over 70 frames: shortest 10, 95th percentile 90, total interval 5000000 us",
+                    f"larp_gpu::host: 14.0 fps, 71.4 ms/frame, {draws} draws/frame"]
+        log = window(5, 100, 0, 0, 1) + window(10, 170, 68, 133)
+        result = summarize(log, min_draws=2000)["fsr_pacing"]
+        self.assertEqual(result["base_rate"], 14)
+        self.assertEqual(result["fsr_present_rate"], 26.6)
+        self.assertEqual(result["generated"], 68)
+        self.assertIsNone(summarize(log + window(15, 70, 60, 111), tail=1)["fsr_pacing"])
+        self.assertIsNone(summarize(log + window(25, 240, 130, 263), tail=1)["fsr_pacing"])
+        self.assertIsNone(summarize(log[3:])["fsr_pacing"])
+
+    def test_new_effects(self):
+        log = ["first settings apply: directional_shadow_quality low (the title's medium), "
+               "water_reflection_ssr off (the title's on)"]
+        effects = summarize(log)["effects_at_start"]
+        self.assertEqual(effects["directional_shadow_quality"]["applied"], "low")
+        self.assertEqual(effects["water_reflection_ssr"]["applied"], "off")
+
+    def test_upload_counters_are_cumulative(self):
+        runs = ["HAM30 uploads drains=4 lists=2 enabled=true",
+                "HAM30 uploads drains=7 lists=4 enabled=true"]
+        self.assertEqual(summarize(runs)["upload_batches"],
+                         dict(drains=7, lists=4, saved_lists=3, enabled=True))
+        self.assertIsNone(summarize([])["upload_batches"])
+
     def test_dispatch_marker_and_backlog(self):
         for grid in ("", " 1024x2x3 base=2048"):
             line = ("host GPU device removed after 12 submissions sent ahead of 271 lists; "
@@ -79,6 +221,9 @@ class MetricsTests(unittest.TestCase):
             "reports": 2, "seconds": 4.0, "present_fps": 12.5, "reports_at_least_20fps": 1, "reports_at_least_25fps": 0}})
         limit = summarize(pair(25, 1000000, 2500) + pair(25, 1000001, 2500))
         self.assertEqual(limit["reports_at_least_25fps"], 1)
+        self.assertEqual(limit["reports_25fps_p95_40ms"], 0)
+        smooth = [s.replace("52.1", "40.0") for s in pair(25, 1000000, 2500) + pair(24, 1000000, 2500)]
+        self.assertEqual(summarize(smooth)["reports_25fps_p95_40ms"], 1)
         self.assertEqual(limit["fps_by_draw_count"]["2000-4999"]["reports_at_least_25fps"], 1)
         bins = summarize(pair(1, 1000000, 1999) + pair(5, 1000000, 4999)
                          + pair(10, 1000000, 5000) + pair(20, 1000000, 6999)
