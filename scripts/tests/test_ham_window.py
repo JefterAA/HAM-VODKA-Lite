@@ -134,6 +134,26 @@ class WindowTests(unittest.TestCase):
                 self.assertNotIn("HAM_FX_FOG_LIGHTING", env)
                 self.assertNotIn("HAM_TREE_TESSELLATION", env)
 
+    def test_23_update_from_22(self):
+        previous = dict(self.data, version="2.2", profiles=self.data["profiles"][:42])
+        self.manifest.write_text(json.dumps(previous), encoding="utf8")
+        with patch.object(ham_launcher, "ROOT", self.root), patch.object(subprocess, "Popen") as spawn:
+            window = ham_launcher.tk.Tk()
+            window.withdraw()
+            self.addCleanup(window.destroy)
+            app = ham_launcher.Launcher(window, check=True)
+            stable = app.page.profiles[0]
+            self.manifest.write_text(json.dumps(self.data), encoding="utf8")
+            app.reload()
+            self.assertEqual(app.page.selected(), "stable161226")
+            self.assertEqual(stable, app.page.profiles[0])
+            self.assertEqual(int(app.page.buttons[2].grid_info()["column"]), 2)
+            self.assertGreater(int(app.page.start_button.grid_info()["row"]),
+                               int(app.page.buttons[-1].grid_info()["row"]))
+            app.page.buttons[42].invoke()
+            self.assertEqual(app.page.selected(), "flow23")
+            spawn.assert_not_called()
+
     def test_refuse_bad_queue_limit(self):
         self.data["profiles"][30]["settings"]["LARP_LATE_MOST"] = "0"
         self.manifest.write_text(json.dumps(self.data), encoding="utf8")
@@ -154,7 +174,7 @@ class WindowTests(unittest.TestCase):
 
     def test_profiles_and_log(self):
         version, profiles = ham_panel.config(self.root)
-        self.assertEqual(version, "2.2")
+        self.assertEqual(version, "2.5")
         game = self.root / "example & !.exe"
         with patch.object(ham_panel, "validate", return_value=game), patch.object(subprocess, "Popen") as spawn, \
                 patch.dict(os.environ, HAM_STRICT_LISTS="1", LARP_LATE_MOST="999", HAM_DISPATCH_MARKERS="0"):
@@ -171,26 +191,47 @@ class WindowTests(unittest.TestCase):
                 self.assertEqual(env["GAME"], str(game))
                 self.assertEqual(env["HAM_SESSION_REPORT"], "1")
                 self.assertNotIn(str(game), log.read_text())
-                self.assertEqual(env["LARP_CARD_TIMES"], "1" if i in (5, 24) else "0")
+                self.assertEqual(env["LARP_CARD_TIMES"], "1" if i in (5, 24, 44) else "0")
                 self.assertEqual(env["LARP_LITE_PLACEMENT_PERCENT"], "75" if i == 4 or 26 <= i < 30 or i == 35 else "80")
                 self.assertEqual(env["LARP_DROP_UNBUILT_RT"], "1")
-                engine = ("ham8" if i < 11 else "ham15" if i < 18 else
-                          "ham17" if i < 20 else "ham18" if i < 22 else "ham19" if i < 30 else "ham21" if i < 39 else "ham22")
+                engine = ("ham25" if i >= 45 else "ham8" if i < 11 else "ham15" if i < 18 else
+                          "ham17" if i < 20 else "ham18" if i < 22 else "ham19" if i < 30 else "ham21" if i < 39 or i >= 42 else "ham22")
                 self.assertEqual(env["HAM_ENGINE"], engine)
                 self.assertEqual(Path(env["LARP_FSR_PATH"]), self.root / "target" / engine / "fsr")
                 self.assertEqual(env["LARP_DRAW_SCALE"], "0.20" if i == 12 or i >= 16 else "0.30")
                 scale = {6: "0.58", 7: "0.6666667", 23: "0.58", 28: "0.58", 40: "0.54"}.get(i, "0.50")
                 self.assertEqual(env["LARP_UPSCALER_SCALE"], scale)
-                self.assertEqual(env["LARP_SHARPENING"], "0.2" if i >= 39 else "0.1" if i in (6, 7, 11, 12) or i >= 14 else "0")
+                self.assertEqual(env["LARP_SHARPENING"], "0.2" if 39 <= i < 42 or i == 45 else "0.1" if i in (6, 7, 11, 12) or i >= 14 else "0")
                 if i in (16, 17):
                     self.assertEqual(profile["settings"], profiles[12]["settings"] | {
                         "LARP_ARENA_KEEP": "64", "LARP_INFLATE_CACHE_MB": "96",
                         "LARP_D3D12_DRED": "1" if i == 16 else "hw"})
-                self.assertTrue(log.name.startswith("ham-22-"))
+                self.assertTrue(log.name.startswith("ham-25-"))
                 if i < 30:
                     self.assertNotIn("LARP_LATE_MOST", env)
                     self.assertNotIn("HAM_DISPATCH_MARKERS", env)
-                if i >= 39:
+                if i >= 45:
+                    changes = dict(LARP_FRAME_RATE="25", HAM_GRASS_TRIM="0")
+                    if i == 45:
+                        changes.update(HAM_GRASS_TRIM="1", HAM_FX_GRASS_SHADOWS="low",
+                                       HAM_TREE_TESSELLATION="0", HAM_FX_PARTICLE_SHADOWS="off",
+                                       LARP_SHARPENING="0.2")
+                    self.assertEqual(profile["settings"], profiles[42]["settings"] | changes)
+                    self.assertEqual(profile["shader"], "ham25/combined")
+                    for k, v in changes.items():
+                        self.assertEqual(env[k], v)
+                elif i >= 42:
+                    changes = {"LARP_OPT_VIEW_MIRROR": "1", "LARP_HITCH_MS": "200",
+                               "LARP_OPT_RELEASE_HELD": "1" if i == 43 else "0"}
+                    if i == 44:
+                        changes["LARP_CARD_TIMES"] = "1"
+                    self.assertEqual(profile["settings"], profiles[0]["settings"] | changes)
+                    self.assertEqual(profile["folder"], profiles[0]["folder"])
+                    for key, value in changes.items():
+                        self.assertEqual(env[key], value)
+                    self.assertIn("mirror 1 - release_held " + env["LARP_OPT_RELEASE_HELD"]
+                                  + " - hitch_ms 200", log.read_text())
+                elif i >= 39:
                     changes = {"LARP_SHARPENING": "0.2"}
                     if i in (39, 40):
                         changes.update(HAM_TREE_TESSELLATION="0", HAM_FX_FOG_QUALITY="low",
@@ -273,7 +314,23 @@ class WindowTests(unittest.TestCase):
                     self.assertEqual(profile["folder"], profiles[38]["folder"])
                     self.assertEqual(profile["settings"], profiles[38]["settings"] | {"LARP_D3D12_DRED": "hw"})
                     self.assertEqual(env["LARP_D3D12_DRED"], "hw")
-            self.assertEqual(spawn.call_count, 42)
+            self.assertEqual(spawn.call_count, 47)
+
+    def test_clean_install_keeps_public_numbers(self):
+        engine = self.root / "target/ham25"
+        engine.mkdir(parents=True)
+        (engine / "vodka.exe").touch()
+        with patch.object(ham_launcher, "ROOT", self.root), patch.object(subprocess, "Popen") as spawn:
+            window = ham_launcher.tk.Tk()
+            window.withdraw()
+            self.addCleanup(window.destroy)
+            app = ham_launcher.Launcher(window, check=True)
+            self.assertEqual(app.page.selected(), "balance25")
+            self.assertEqual([b["text"].split()[0] for b in app.page.buttons], ["46", "47"])
+            app.page.buttons[1].invoke()
+            app.reload()
+            self.assertEqual(app.page.selected(), "control25")
+            spawn.assert_not_called()
 
     def test_executable_check(self):
         exe = ham_launcher.ROOT / "HAM-VODKA-Lite.exe"

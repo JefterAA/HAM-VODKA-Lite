@@ -1,4 +1,182 @@
-# HAM-VODKA-Lite 2.2 | GTX 1650 de 4 GB
+# HAM-VODKA-Lite 2.5 | GTX 1650 de 4 GB
+
+## Candidata de 17/12/2026 para 25 FPS
+
+Usar **46 Equilíbrio 25**. O motor aceita o limite de 25 FPS além dos
+valores anteriores. O orçamento é 40 ms por quadro. Na 45 a mediana
+foi 87,1 ms e nenhum dos 23 intervalos chegou a 20 FPS. O perfil novo
+ainda não foi medido em jogo. A causa das falhas de dispositivo permanece
+em aberto. As sessões 43 a 45 terminaram por fechamento da janela.
+
+O perfil 46 parte da 43. Mantém Combined, SDR, FSR 0,50 em 720p, escalas
+de objetos e população, filas diretas, proteção RT e limiar 64. Nitidez
+0,2. HAM_GRASS_TRIM=1 multiplica a distância da grama por 0,75 antes
+dos limites existentes quando o ajuste automático está ativo. Desliga
+tesselação de árvores e sombras de partículas e reduz sombras da grama.
+Pode aumentar o aparecimento súbito de vegetação e realçar serrilhado.
+A 47 usa o novo motor com teto de 25 e imagem da 43. Os 45 perfis
+anteriores e opções comuns conferem com o backup. A 1 segue padrão
+na instalação existente. Não foram alterados TDR, driver, saves ou caches do jogo.
+
+### Reprodução e arquivos
+
+A integração ae0e9df já continha conflitos em 17 arquivos. A distribuição
+codex/ham-lite-2.5 usa a base 7ec990f347f567c77b788d82ec6cf45d25272227
+da 43, sem misturar descritores da integração. Mudanças nos settings.rs
+de larp-game e larp-hle, scripts/ham_profiles.json, ham_panel.py,
+ham_metrics.py, ham_cpu.py e testes de janela e métricas. Instalação
+com PREPARAR-HAM.cmd e scripts/ham_install.py. Documentação em README,
+AGENTS.md e neste relatório. A distribuição omite diagnósticos privados,
+backups e arquivos locais. Verificar o histórico separadamente antes
+de tornar público um repositório privado.
+
+Na árvore isolada, VODKA_BUILD_ID=HAM-Lite-2.5, cargo build --profile
+ham21 --frozen -p larp -j 4. A pasta publicada localmente é target/ham25.
+Executável SHA-256 E67B56FD690E56FB3BFB0B471E8BE93DF0D713C3DCC3D7765E74DA4A8B73A6B8.
+O aviso do linker corresponde à criação de vodka.lib e vodka.exp.
+O executável antigo ham21 manteve o hash. Quatro DLLs de ham21 com
+assinaturas válidas e hashes conferidos no manifesto. 64 kernels sem DXR
+verificados e 113 arquivos Combined idênticos aos da 43.
+
+### Verificações sem executar o título
+
+- cargo test --frozen -p larp-hle -p larp-game -p larp-gpu --lib
+  --no-fail-fast -j 2 aprovou 284, 79 e 619 respectivamente, com 27
+  ignorados e sem duplicar o subprocesso. Inclui ham25_rate_and_grass.
+- Cinco ignorados passaram isoladamente na GTX 1650. Histórico FSR em
+  720p com nitidez 0,2 e 0,1, validade da tabela de descritores, cópias
+  pendentes e espera entre filas. O último exigiu repetir com
+  LARP_DEFER_LISTS=0 apenas no teste. Restam 22 ignorados.
+- Diagnóstico D3D12 e FSR aprovado. 300 passagens sintéticas em 720p
+  sem RT nem FSR. O primeiro --check falhou antes da instalação do motor.
+  Com o motor instalado, 37 testes Python passaram e 47 perfis validados.
+- Em pasta de distribuição isolada foram verificados fontes via cargo
+  metadata --frozen, cópia dos runtimes assinados, criação do launcher,
+  seleção simulada de arquivo, --check dos dois perfis e reabertura do
+  instalador. Corrigidos o caminho do fonte C# e a alternativa de caminho
+  para Python. O download em máquina limpa não foi testado de ponta a ponta.
+
+### Próximo teste
+
+Em Atualizar, selecionar 46. Após carregar, aguardar 30 s e comparar
+corredor, chão, janelas e vegetação. Dirigir pelo mesmo trecho por três
+a cinco minutos, fechar e repetir na 47. Conferir nos resumos ham-25
+o build, present_fps, reports_at_least_25fps, fps_by_draw_count,
+pausas e remoção de GPU. Em caso de regressão, voltar à 1 na instalação
+original. Não há evidência de 25 FPS sustentados até este teste.
+
+## Opção 45 em 17/12 às 01h14
+
+Sessão ham-23-times23-20261217-011440-505925, ham21 com tempos ligados.
+Usuário achou 43, 44 e 45 muito parecidas. Mesma escala FSR, nitidez,
+Combined e curva SDR. As três terminaram por fechamento da janela, com
+aviso de suspensão incompleta e sem remoção da GPU.
+
+| Perfil | Segundos elegíveis | FPS por apresentações | Mediana ms/quadro | Mediana desenhos/quadro | Pausas ≥ 200 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 43 | 114,901 | 14,59 | 70,35 | 3.735,5 | 4 |
+| 44 | 104,019 | 12,74 | 78,8 | 6.963,5 | 3 |
+| 45 | 121,183 | 11,96 | 87,1 | 7.226 | 2 |
+
+Nenhum dos 65 intervalos teve média de 20 FPS. A 45 teve 11,13 FPS
+nos 12 intervalos com 7.000 ou mais desenhos por quadro. Na 44 foram
+12,24 FPS em nove e na 43 apenas dois intervalos nessa faixa. Carga
+diferente e instrumentação impedem isolar o efeito da mudança nas filas.
+
+Nos 23 relatórios cardzones imediatamente após linhas de FPS com pelo
+menos 2.000 desenhos por quadro, mediana da fila gráfica de 84,49 ms,
+22 acima de 50 ms. O intervalo entre listas teve mediana de 0,818 ms
+e pico de 62,203 ms nas médias por janela. Não somar esses tempos ao
+indicador de GPU do host (mediana 66,3 ms). Nenhum dos 37 registros de
+ordenação indicou order_violations ou sent_with_unsent_dependency.
+
+Investigar primeiro o par mesh adc5c689b0552cc2 e pixel 64ea0f3428db6a24,
+mediana de 3,239 ms nos 20 relatórios em que aparece entre os mais caros.
+Outro par recorrente foi 89a622617919c92a e 6539386abadf88c7, com
+2,409 ms em 21 relatórios. Não há evidência de um único passe responsável
+pela diferença até 50 ms. Separar a análise das pausas do custo contínuo.
+A maior pausa da 45 foi de 1.722,4 ms com 1.053,8 ms em thin_wait_ms.
+RAM livre mínima de 303 MiB e leitura final da placa de 4.131 MiB.
+Manter 1 preservada, 43 para uso experimental e 45 para diagnóstico.
+
+## Opção 44 em 17/12 às 01h10
+
+Confirmado queue23 em ham21, mirror 1 e release_held 1. Usuário percebeu
+fluidez semelhante à 43. Janela fechada manualmente, aviso de suspensão
+incompleta ao sair e nenhuma remoção de GPU. Em 104,019 s elegíveis,
+12,74 FPS, 0 de 20 intervalos a 20 FPS e três pausas de pelo menos 200 ms.
+A maior durou 1.680,6 ms com 1.072,4 ms em thin_wait_ms. RAM mínima
+disponível de 548 MiB e última leitura da placa de 4.106 MiB.
+
+Na 44, 19 de 20 intervalos tiveram ao menos 5.000 desenhos por quadro,
+contra 3 de 22 na 43. Não dá para atribuir a diferença de FPS às filas.
+A mediana do tempo informado pelo motor como GPU nos intervalos com
+2.000 ou mais desenhos foi 58,55 ms na 44 e 55,9 ms na 43. Para investigar
+o orçamento de 50 ms, usar 45 Tempos no percurso da 44 e comparar com
+a 43 no mesmo trecho. A coleta de tempos pode influenciar o desempenho.
+Manter a opção 1 intacta.
+
+## Opção 43 em 17/12 às 01h04
+
+Confirmado flow23 em ham21, mirror 1, release_held 0, hitch_ms 200 e Combined.
+Janela fechada pelo usuário, aviso de suspensão incompleta na saída, sem
+remoção da GPU. Em 114,901 s elegíveis, 14,59 FPS e 0 de 22 intervalos
+a 20 FPS. Quatro pausas de pelo menos 200 ms, maior de 1.561 ms com
+1.040,3 ms em thin_wait_ms. RAM disponível mínima 103 MiB, mediana
+1.625 MiB e 34 de 57 amostras abaixo de 2 GiB. Última leitura da placa
+3.626 MiB, pressão máxima 4. Sem causa estabelecida para as pausas.
+
+A 1 das 23h58 teve 13,92 FPS em 599,995 s. Na faixa de 2.000 a 4.999
+desenhos por quadro, a 43 teve 14,56 contra 14,73 da 1. Só três intervalos
+da 43 passaram de 4.999. Manter a 1 como referência e comparar a 44 no
+mesmo percurso da 43 para isolar a mudança de filas.
+
+## Teste 2.3 em 17/12/2026
+
+Abrir HAM-VODKA-Lite.exe, clicar em Atualizar e selecionar **43 Fluxo 2.3**.
+A 1 permanece padrão. Aguardar 30 s após carregar, conferir piso e corredor,
+alternar a luz e dirigir pela mesma rua por 3 a 5 minutos. Fechar normalmente.
+Comparar logs ham-23-flow23, pausas de 200 ms, remoção e fps_by_draw_count.
+Se travar, guardar o log e voltar à 1. Não iniciar o título automaticamente.
+
+A 43 usa o mesmo ham21 da 1, com imagem, filas, DRED e limite 64 preservados.
+Ativa LARP_OPT_VIEW_MIRROR=1 para evitar escritas repetidas na tabela de
+strides, com custo extra de RAM. LARP_OPT_RELEASE_HELD=0 mantém a política
+original. LARP_HITCH_MS=200 reduz o volume de logs e perde detalhes de
+pausas menores, mantendo o corte do resumo. A 44 liga apenas a alternativa
+de liberação das filas em relação à 43. A 45 adiciona somente tempos de GPU
+à 43 e pode custar FPS. Nenhuma das três foi medida no jogo.
+
+### Evidências e limites
+
+Na opção 1 de 16/12 às 23h58, 115 intervalos somaram 599,995 s e 13,92 FPS.
+Nenhum atingiu 20 FPS. Houve 34 pausas registradas e nenhuma remoção.
+Por desenhos por quadro, 14,73 FPS entre 2.000 e 4.999, 12,56 entre 5.000
+e 6.999 e 11,16 a partir de 7.000. A correlação não isola CPU ou GPU.
+A sessão completa das 21h02 registrou 13,75 FPS em 624,985 s e cinco pausas.
+Entre essas sessões, cinco resumos da 1 registram 0x887A0006. Um mostra
+ExecuteIndirect e quatro mostram Dispatch, com três shaders distintos.
+0c028454b58543f0 aparece duas vezes. Esses pontos de interrupção não
+comprovam a causa. Seguimos investigando filas, carga e pressão de memória.
+
+### Validação e reversão
+
+Branch codex/fluxo23 a partir de ae0e9df. Alterados scripts/ham_profiles.json,
+scripts/ham_panel.py, scripts/tests/test_ham_window.py, AGENTS.md e este relatório.
+Painel com três ou quatro colunas para acomodar 45 opções. Backup verificado
+HAM-backup-before-flow23-integration.zip. Os 42 perfis e ajustes comuns são
+iguais aos anteriores. Selecionar 1 para reverter o experimento.
+Sem porte ou recompilação do motor. SHA-256 de target/ham21/vodka.exe
+C03A286AD34766C789F9F3A49D80D7564F6C101A5090C747F490896796C8EF39.
+
+Passaram 36 testes Python, incluindo recarga, lançamentos simulados e --check.
+Validados caminhos e conjuntos de shaders dos 45 perfis. Diagnóstico e
+300 passagens sintéticas 720p sem FSR ou RT concluídos no ham21.
+Os registros anteriores ham23-gpu e ham23-hardware mostram 619 testes
+aprovados, 25 ignorados e 11 execuções isoladas aprovadas. Não repetimos
+a suíte Rust após a integração. Sem ganho de FPS ou estabilidade comprovado.
+
+## Histórico da versão 2.2
 
 ## Ensaio de imagem e desempenho de 16/12/2026
 

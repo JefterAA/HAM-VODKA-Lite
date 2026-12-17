@@ -184,7 +184,7 @@ def session_report(log):
     with log.open(encoding="utf-8-sig", errors="replace") as source:
         stats = summarize(source, min_draws=2000, on_interval=record)
     fields = ("intervals", "median_fps", "median_ms", "paired_present_reports",
-              "present_fps", "reports_at_least_20fps", "present_seconds",
+              "present_fps", "reports_at_least_20fps", "reports_at_least_25fps", "present_seconds",
               "median_of_present_p95_ms", "logged_hitches_ge_200ms", "sdr_correction_mode",
               "device_removed_logged", "removal_code", "partial_command", "max_pressure_seen", "fsr_max_render",
               "indirect_profile_loaded", "engine_build", "relay", "removal_queue",
@@ -210,7 +210,7 @@ def run():
         return 1
     log = ROOT / env["LOG"]
     engine = env.get("HAM_ENGINE", "ham8")
-    if engine not in ("ham8", "ham15", "ham17", "ham18", "ham19", "ham21", "ham22"):
+    if engine not in ("ham8", "ham15", "ham17", "ham18", "ham19", "ham21", "ham22", "ham25"):
         return 1
     cmd = [ROOT / "target" / engine / "vodka.exe", "run", "--execute", "--console", "series-s",
            "--card-budget", env["HAM_CARD_MB"], "--stream-budget", "2048", game]

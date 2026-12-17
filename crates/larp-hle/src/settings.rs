@@ -833,6 +833,12 @@ fn is_draw_scale_controlled(key: &str) -> bool {
     matches!(key, "lod_scale" | "grass_lod" | "small_cull_threshold")
 }
 
+// Only change the grass radius, leaving buildings and object culling alone.
+fn ham_grass_distance(base: f64, scale: f64, trim: bool) -> f64 {
+    let factor = if trim { 0.75 } else { 1.0 };
+    (base * scale * factor).clamp(0.10, 4.0)
+}
+
 fn draw_scale_value(opts: &[Opt]) -> Option<f64> {
     opts.iter()
         .find(|o| o.def.target == Target::DrawScale)
@@ -865,7 +871,8 @@ unsafe fn apply_draw_scale(block: *mut u8, opts: &[Opt], scale: Option<f64>) {
                 }
                 "grass_lod" => {
                     if base > 0.0 {
-                        (base * s).clamp(0.10, 4.0)
+                        let trim = std::env::var("HAM_GRASS_TRIM").as_deref() == Ok("1");
+                        ham_grass_distance(base, s, trim)
                     } else {
                         base
                     }
@@ -1252,6 +1259,18 @@ fn thread() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ham25_rate_and_grass() {
+        let rate = SETTINGS.iter().find(|d| d.key == "frame_rate").unwrap();
+        for fps in [20, 25, 30, 40, 60] {
+            assert_eq!(rate.choices[parse(rate, &fps.to_string()).unwrap().unwrap()].value, fps as f64);
+        }
+        assert_eq!(ham_grass_distance(1.0, 0.2, false), 0.2);
+        assert!((ham_grass_distance(1.0, 0.2, true) - 0.15).abs() < 1e-9);
+        assert_eq!(ham_grass_distance(0.4, 0.2, true), 0.10);
+        assert_eq!(ham_grass_distance(10.0, 1.0, true), 4.0);
+    }
 
     #[test]
     fn panel_scale_env_takes_a_percent_or_a_factor_within_bounds() {

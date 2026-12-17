@@ -43,7 +43,7 @@ class MetricsTests(unittest.TestCase):
             "tree_tessellation_enabled": {"applied": "off", "original": "on"}})
 
     def test_interior_loaded(self):
-        for folder in ("ham20/interior", "ham11/combined", "ham11/interior"):
+        for folder in ("ham20/interior", "ham11/combined", "ham25/combined", "ham11/interior"):
             line = f"shader replaced {folder}/ham-no-dxr/34fb51b8a0312e82.compute.dxil"
             expected = None if folder == "ham11/interior" else folder.split("/")[1]
             self.assertEqual(summarize([line])["indirect_profile_loaded"], expected)
@@ -76,7 +76,10 @@ class MetricsTests(unittest.TestCase):
         self.assertIsNone(summarize(pair(1, 0, 100))["present_fps"])
 
         self.assertEqual(stats["fps_by_draw_count"], {"2000-4999": {
-            "reports": 2, "seconds": 4.0, "present_fps": 12.5, "reports_at_least_20fps": 1}})
+            "reports": 2, "seconds": 4.0, "present_fps": 12.5, "reports_at_least_20fps": 1, "reports_at_least_25fps": 0}})
+        limit = summarize(pair(25, 1000000, 2500) + pair(25, 1000001, 2500))
+        self.assertEqual(limit["reports_at_least_25fps"], 1)
+        self.assertEqual(limit["fps_by_draw_count"]["2000-4999"]["reports_at_least_25fps"], 1)
         bins = summarize(pair(1, 1000000, 1999) + pair(5, 1000000, 4999)
                          + pair(10, 1000000, 5000) + pair(20, 1000000, 6999)
                          + pair(30, 1000000, 7000))["fps_by_draw_count"]

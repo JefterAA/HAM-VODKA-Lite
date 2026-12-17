@@ -24,6 +24,7 @@ def by_draw_count(samples, presentation):
             "seconds": round(elapsed / 1e6, 3),
             "present_fps": round(frames * 1e6 / elapsed, 2),
             "reports_at_least_20fps": sum(n * 1_000_000 >= 20 * us for n, us, _ in pairs),
+            "reports_at_least_25fps": sum(n * 1_000_000 >= 25 * us for n, us, _ in pairs),
         }
     return result
 
@@ -170,10 +171,10 @@ def summarize(lines, tail=0, min_draws=0, *, on_interval=None):
             if level:
                 levels.append(int(level[1]))
         if "shader replaced" in line:
-            variant = re.search(r"(?:ham11/(fill|glint|combined)|ham20/(interior))/ham-no-dxr/34fb51b8a0312e82\.compute\.dxil",
+            variant = re.search(r"(?:ham11/(fill|glint|combined)|ham25/(combined)|ham20/(interior))/ham-no-dxr/34fb51b8a0312e82\.compute\.dxil",
                                 line.replace("\\", "/"))
             if variant:
-                indirect_profile = variant[1] or variant[2]
+                indirect_profile = variant[1] or variant[2] or variant[3]
             if "ham10/temporal/ham-no-dxr/34fb51b8a0312e82.compute.dxil" in line.replace("\\", "/"):
                 temporal_blue_loaded = True
             shaders.update(re.findall(r"2dc364df5d3278b8|940c2635dc1312f4", line))
@@ -217,6 +218,7 @@ def summarize(lines, tail=0, min_draws=0, *, on_interval=None):
         "fps_by_draw_count": by_draw_count(samples, presentation),
         "present_seconds": round(elapsed / 1e6, 3),
         "reports_at_least_20fps": sum(n * 1_000_000 >= 20 * us for n, us, _ in paired),
+        "reports_at_least_25fps": sum(n * 1_000_000 >= 25 * us for n, us, _ in paired),
         "present_fps": round(frames * 1e6 / elapsed, 2) if elapsed else None,
         "median_of_present_p95_ms": median(p95 for _, _, p95 in paired) if paired else None,
         "device_removed_logged": device_removed,

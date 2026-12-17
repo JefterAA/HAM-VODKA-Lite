@@ -23,6 +23,41 @@ parte da renderização. Não desativar a proteção contra estruturas RT ausent
 - Manter o BAT anterior para comparação. Não limpar caches nem alterar os
   saves para obter números melhores. Registrar erros e testes ignorados.
 
+## HAM 2.5 em 17/12/2026
+
+Para a distribuição usar codex/ham-lite-2.5, derivada de 7ec990f.
+A integração ae0e9df contém marcadores de conflito. Não usar seus shaders
+com ham25. O motor de teste local foi compilado em target/src25 com o
+perfil Cargo ham21 e instalado separadamente em target/ham25. Não
+recompilar em cima de target/ham21. A distribuição inclui as alterações
+Rust diretamente nos settings.rs de larp-game e larp-hle.
+
+Preservar a 1, as configurações comuns e o caminho salvo. Testar 46
+Equilíbrio 25 e comparar com 47 Controle 25. Em máquina nova PREPARAR-HAM.cmd
+compila apenas a versão 2.5. Confirmar engine_build HAM-Lite-2.5 e usar
+reports_at_least_25fps, FPS por carga, pausas e falhas. Sem medição em jogo.
+Passaram 982 testes Rust mais cinco isolados na placa, 37 Python, diagnóstico
+e 300 passagens sintéticas. Restam 22 ignorados. Ver RELATORIO-FINAL.md.
+
+## Teste 2.3 em 17/12/2026
+
+Abrir HAM-VODKA-Lite.exe, clicar em Atualizar e selecionar **43 Fluxo 2.3**.
+A 1 permanece padrão. Aguardar 30 s após carregar, conferir piso e corredor,
+alternar a luz e dirigir pela mesma rua por 3 a 5 minutos. Fechar normalmente.
+Comparar logs ham-23-flow23, pausas de 200 ms, remoção e fps_by_draw_count.
+Se travar, guardar o log e voltar à 1. Não iniciar o título automaticamente.
+
+A 43 usa o mesmo ham21 da 1, com imagem, filas, DRED e limite 64 preservados.
+Ativa LARP_OPT_VIEW_MIRROR=1 para evitar escritas repetidas na tabela de
+strides, com custo extra de RAM. LARP_OPT_RELEASE_HELD=0 mantém a política
+original. LARP_HITCH_MS=200 reduz o volume de logs e perde detalhes de
+pausas menores, mantendo o corte do resumo. A 44 liga apenas a alternativa
+de liberação das filas em relação à 43. A 45 adiciona somente tempos de GPU
+à 43 e pode custar FPS. Nenhuma das três foi medida no jogo.
+
+36 testes Python, diagnóstico e 300 passagens sintéticas aprovados.
+Backup HAM-backup-before-flow23-integration.zip. Ver RELATORIO-FINAL.md.
+
 ## Teste 2.2 em 16/12/2026
 
 Manter a 1 como padrão em ham21 e o título fechado para o teste do usuário.

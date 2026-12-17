@@ -30,9 +30,9 @@ def config(root):
             raise ValueError("Configuração inválida ou proteção RT ausente.")
         profile["settings"] = settings
         engine = profile.get("engine", "ham8")
-        if engine not in ("ham8", "ham15", "ham17", "ham18", "ham19", "ham21", "ham22") or "HAM_ENGINE" in settings:
+        if engine not in ("ham8", "ham15", "ham17", "ham18", "ham19", "ham21", "ham22", "ham25") or "HAM_ENGINE" in settings:
             raise ValueError("Motor inválido.")
-        if engine in ("ham21", "ham22") and settings.get("LARP_LATE_MOST") not in {"32", "64", "96", "128", "256"}:
+        if engine in ("ham21", "ham22", "ham25") and settings.get("LARP_LATE_MOST") not in {"32", "64", "96", "128", "256"}:
             raise ValueError("Limite de listas do motor inv\u00e1lido.")
         profile["engine"] = engine
         profile["folder"] = root / "target" / profile["shader"] / "ham-no-dxr"
@@ -59,7 +59,7 @@ def validate(root, profile):
                  base + "/fsr/amd_fidelityfx_upscaler_dx12.dll"):
         if not (root / name).is_file():
             raise ValueError("Arquivo ausente — " + name)
-    base = root / "target/ham6/ham-no-dxr"
+    base = root / ("target/ham25/shader-replace" if profile["engine"] == "ham25" else "target/ham6/ham-no-dxr")
     expected = {p.name for p in base.iterdir() if p.suffix in (".dxil", ".interface")}
     if len(expected) != 113 or not all((profile["folder"] / f).is_file() for f in expected):
         raise ValueError("Conjunto de shaders incompleto. Tente atualizar após a compilação.")
@@ -73,7 +73,7 @@ def launch(root, version, profile):
     # An inherited experiment must not change an older control profile.
     for key in ("HAM_STRICT_LISTS", "LARP_LATE_MOST", "HAM_DISPATCH_MARKERS"):
         env.pop(key, None)
-    if profile["engine"] == "ham22":
+    if profile["engine"] in ("ham22", "ham25"):
         # A control run must not inherit experimental overrides.
         for name in tuple(env):
             if name.startswith("HAM_FX_") or name == "HAM_TREE_TESSELLATION":
@@ -105,6 +105,10 @@ def launch(root, version, profile):
               f"- submit_ahead {env.get('LARP_SUBMIT_AHEAD', 'default')} "
               f"- late_most {env.get('LARP_LATE_MOST', 'legacy')} "
               f"- dispatch_markers {env.get('HAM_DISPATCH_MARKERS', '0')} "
+              f"- mirror {env.get('LARP_OPT_VIEW_MIRROR', '0')} "
+              f"- release_held {env.get('LARP_OPT_RELEASE_HELD', '0')} "
+              f"- hitch_ms {env.get('LARP_HITCH_MS', 'default')} "
+              f"- grass_trim {env.get('HAM_GRASS_TRIM', '0')} "
               f"- tree_tessellation {env.get('HAM_TREE_TESSELLATION', 'default')}\n")
     with log.open("xb", buffering=0) as output:
         output.write(header.encode())
@@ -140,30 +144,37 @@ def session_status(log, result):
 class Panel(tk.Frame):
     def __init__(self, app, root, selected):
         self.version, self.profiles = config(root)
+        numbered = list(enumerate(self.profiles, 1))
+        if (root / "target/ham25/vodka.exe").is_file() and not any(
+                (root / "target" / p["engine"] / "vodka.exe").is_file()
+                for p in self.profiles if p["engine"] != "ham25"):
+            numbered = [(n, p) for n, p in numbered if p["engine"] == "ham25"]
+            self.profiles = [p for _, p in numbered]
         self.app, self.root = app, root
         super().__init__(app.window, bg=BG, padx=24, pady=20)
-        self.columnconfigure((0, 1), weight=1, uniform="profiles")
-        self.label("HAM-VODKA  Lite", 19, FG, True).grid(row=0, column=0, sticky="w")
-        self.button("↻  Atualizar", app.reload).grid(row=0, column=1, sticky="e")
+        cols = 4 if len(self.profiles) > 42 and self.winfo_screenwidth() >= 1200 else 3 if len(self.profiles) > 42 else 2
+        self.columnconfigure(tuple(range(cols)), weight=1, uniform="profiles")
+        self.label("HAM-VODKA  Lite", 19, FG, True).grid(row=0, column=0, columnspan=cols-1, sticky="w")
+        self.button("↻  Atualizar", app.reload).grid(row=0, column=cols-1, sticky="e")
         self.label("v" + self.version + "    /    GTX 1650    /    720p", 10, MINT).grid(
-            row=1, columnspan=2, sticky="w", pady=(2, 19))
-        self.label("Perfil de execução", 11, FG, True).grid(row=2, columnspan=2, sticky="w", pady=(0, 6))
+            row=1, columnspan=cols, sticky="w", pady=(2, 19))
+        self.label("Perfil de execução", 11, FG, True).grid(row=2, columnspan=cols, sticky="w", pady=(0, 6))
         self.buttons = []
-        for i, profile in enumerate(self.profiles):
-            btn = self.button(f"{i+1}   {profile['label']}", lambda n=i: self.select(n))
+        for i, (number, profile) in enumerate(numbered):
+            btn = self.button(f"{number}   {profile['label']}", lambda n=i: self.select(n))
             btn.configure(anchor="w", width=23, pady=1 if len(self.profiles) > 26 else (3 if len(self.profiles) > 12 else 9))
-            btn.grid(row=3+i//2, column=i%2, sticky="ew", padx=(0, 5) if not i%2 else (5, 0), pady=1 if len(self.profiles) > 30 else 2)
+            btn.grid(row=3+i//cols, column=i%cols, sticky="ew", padx=3, pady=1 if len(self.profiles) > 30 else 2)
             self.buttons.append(btn)
-        row = 3 + (len(self.profiles)+1)//2
+        row = 3 + (len(self.profiles)+cols-1)//cols
         self.info = self.label("", 10, MUTED)
         self.info.configure(height=2, anchor="w", justify="left", wraplength=470)
-        self.info.grid(row=row, columnspan=2, sticky="ew", pady=6)
+        self.info.grid(row=row, columnspan=cols, sticky="ew", pady=6)
         self.start_button = self.button("Iniciar jogo", self.start)
         self.start_button.configure(bg=MINT, fg=BG, pady=12)
-        self.start_button.grid(row=row+1, columnspan=2, sticky="ew")
+        self.start_button.grid(row=row+1, columnspan=cols, sticky="ew")
         self.status = self.label("", 10, MUTED)
         self.status.configure(height=2, anchor="w", justify="left", wraplength=470)
-        self.status.grid(row=row+2, columnspan=2, sticky="ew", pady=(8, 0))
+        self.status.grid(row=row+2, columnspan=cols, sticky="ew", pady=(8, 0))
         preferred = selected or "stable161226"
         self.select(next((i for i, p in enumerate(self.profiles) if p["id"] == preferred), 0))
 
