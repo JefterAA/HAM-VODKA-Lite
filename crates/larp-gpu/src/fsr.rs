@@ -252,6 +252,9 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
         (Context { runtime: None }, if result == ffx::OK { ffx::ERROR } else { result })
     };
     let Some(api) = ffx::api() else { return refused("no FidelityFX runtime", ffx::ERROR) };
+    if ffx::device_removed() {
+        return refused("the host device is removed", ffx::ERROR);
+    }
     let Some(mut backend) = ffx::backend() else { return refused("no host device", ffx::ERROR) };
     let version = title_version(desc);
     let mut version_desc = UpscaleVersion { header: Header::new(ffx::CREATE_UPSCALE_VERSION), version: version.unwrap_or(0) };
@@ -319,6 +322,7 @@ pub(crate) fn query(ctx: &Context, desc: *mut u8) -> Option<u32> {
     let mut context = runtime.context.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: the runtime's context and a description of the type it names.
     Some(unsafe { (api.query)(&mut context.handle, copy.as_mut_ptr().cast()) })
+<<<<<<< HEAD
 }
 
 /// `FfxApiResourceState` bits as the legacy D3D12 states the runtime's
@@ -336,6 +340,8 @@ fn legacy_state(state: u32) -> u32 {
         (1 << 0, 0),      // common
     ];
     MAP.iter().filter(|(bit, _)| state & bit != 0).fold(0, |s, (_, legacy)| s | legacy)
+=======
+>>>>>>> upstream/main
 }
 
 fn once_failed(what: &str, result: u32) {
@@ -365,11 +371,22 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         ran = true;
         // A refused context can still receive dispatches. Resolve the list
         // first so its miss is attached to the correct deferred recording.
+<<<<<<< HEAD
         let (Some(api), Some(runtime)) = (ffx::api(), ctx.runtime.as_ref()) else {
+=======
+        // Match frame generation's device-loss guard. Keep the miss on this
+        // list and skip resource transitions as well as the SDK dispatch.
+        let api = ffx::api().filter(|_| !ffx::device_removed());
+        let (Some(api), Some(runtime)) = (api, ctx.runtime.as_ref()) else {
+>>>>>>> upstream/main
             if let Some(runtime) = &ctx.runtime {
                 runtime.missed();
             }
             SKIPPED.fetch_add(1, Relaxed);
+<<<<<<< HEAD
+=======
+            crate::dlssfg::missed_upscale(Some(title_list));
+>>>>>>> upstream/main
             return;
         };
         let named = title.resources.map(|r| r.resource as This);
@@ -379,7 +396,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         let moved: Vec<(usize, u32, u32)> = (0..7)
             .filter(|&i| !named[i].is_null() && crate::resource::host_side(named[i]).is_some())
             .filter(|&i| title.resources[i].state & needs(i) == 0)
-            .map(|i| (i, legacy_state(title.resources[i].state), legacy_state(needs(i))))
+            .map(|i| (i, ffx::legacy_state(title.resources[i].state), ffx::legacy_state(needs(i))))
             .collect();
         for &(i, from, to) in &moved {
             crate::barriers::title_transition(list, named[i] as usize, u32::MAX, from, to);
@@ -428,6 +445,10 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             crate::barriers::title_transition(list, named[i] as usize, u32::MAX, to, from);
         }
         let Some((result, reset)) = result else {
+<<<<<<< HEAD
+=======
+            crate::dlssfg::missed_upscale(Some(title_list));
+>>>>>>> upstream/main
             return;
         };
         // The runtime left the list in a state of its own.
@@ -435,6 +456,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         // The list's run needs the context: destroyed only after it.
         list.hold(Box::new(runtime.clone()));
         if result != ffx::OK {
+            crate::dlssfg::missed_upscale(Some(title_list));
             once_failed("dispatching", result);
             return;
         }
@@ -465,6 +487,10 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         if let Some(runtime) = &ctx.runtime {
             runtime.missed();
         }
+<<<<<<< HEAD
+=======
+        crate::dlssfg::missed_upscale(None);
+>>>>>>> upstream/main
         SKIPPED.fetch_add(1, Relaxed);
     }
     code

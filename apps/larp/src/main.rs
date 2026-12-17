@@ -13,6 +13,7 @@ mod inspect;
 mod mips;
 mod mods;
 mod pieces;
+mod rain;
 mod run;
 mod shader;
 mod subrender;
@@ -88,10 +89,43 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+<<<<<<< HEAD
     /// HAM VODKA Lite GPU diagnostic.
     GpuDiagnostic,
     /// HAM VODKA Lite GPU benchmark.
     GpuBenchmark,
+=======
+    /// Replay a private descriptor table trace on the CPU with the title closed.
+    #[cfg(feature = "replay")]
+    ReplayTables {
+        /// Complete .vkt captured with LARP_TABLE_REPLAY_CAPTURE.
+        capture: PathBuf,
+        /// New directory for the verification report and timing samples.
+        #[arg(long)]
+        out: PathBuf,
+        /// Even number of four-slot control blocks, from 2 through 64.
+        #[arg(long, default_value_t = 12)]
+        iterations: u32,
+        /// Number of worker threads across independent recorded lanes.
+        #[arg(long, default_value_t = 1)]
+        workers: usize,
+    },
+    /// Replay one private HDR sharpening capture without starting the title.
+    #[cfg(feature = "replay")]
+    Replay {
+        /// A complete .vkr captured with LARP_REPLAY_CAPTURE.
+        capture: PathBuf,
+        /// New directory for raw samples, metadata and HLSL.
+        #[arg(long)]
+        out: PathBuf,
+        /// Trusted local compute DXIL. Defaults to the tiled version of the same shader.
+        #[arg(long)]
+        candidate: Option<PathBuf>,
+        /// Even number of ABBA/BAAB blocks in each of A/A and A/B.
+        #[arg(long, default_value_t = 24)]
+        blocks: u32,
+    },
+>>>>>>> upstream/main
     /// Summarise one PE image: headers, sections, imports, TLS, build id.
     Inspect {
         file: PathBuf,
@@ -224,6 +258,13 @@ fn main() -> Result<()> {
     #[cfg(windows)]
     tune_allocator();
     larp_core::logging::init();
+    struct LogFlushGuard;
+    impl Drop for LogFlushGuard {
+        fn drop(&mut self) {
+            larp_core::logging::flush();
+        }
+    }
+    let _log_flush = LogFlushGuard;
     // The baseline launcher inspects this marker before starting a v3 binary
     // on older CPUs. Leave custom builds targeting a lower baseline alone.
     #[cfg(all(
@@ -241,11 +282,28 @@ fn main() -> Result<()> {
     ))]
     std::hint::black_box("VODKA-CPU:x86-64-v3;");
     // Logs the whole marker so link-time optimisation cannot drop its text.
-    tracing::info!(build = std::hint::black_box(BUILD_ID), "vodka build");
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        build = std::hint::black_box(BUILD_ID),
+        "vodka build"
+    );
     larp_tracy::thread_name("larp-main");
     larp_tracy::wait_for_profiler();
-    let cli = Cli::parse();
+    let cli = Cli::try_parse().unwrap_or_else(|error| {
+        larp_core::logging::flush();
+        error.exit()
+    });
     match cli.command {
+        #[cfg(feature = "replay")]
+        Command::ReplayTables { capture, out, iterations, workers } => {
+            larp_gpu::tablefill::replay::run(&capture, &out, iterations, workers)
+                .map_err(anyhow::Error::msg)
+        }
+        #[cfg(feature = "replay")]
+        Command::Replay { capture, out, candidate, blocks } => {
+            larp_gpu::sharpen::replay::run(&capture, &out, candidate.as_deref(), blocks)
+                .map_err(anyhow::Error::msg)
+        }
         Command::Inspect {
             file,
             imports,
@@ -311,7 +369,11 @@ fn main() -> Result<()> {
         Command::GpuDiagnostic => larp_hle::ham_gpu_diagnostic().map_err(anyhow::Error::msg),
         Command::GpuBenchmark => larp_hle::ham_gpu_benchmark().map_err(anyhow::Error::msg),
         Command::Config => show_config(),
-        Command::Nvprofile => std::process::exit(larp_hle::nvprofile::command()),
+        Command::Nvprofile => {
+            let status = larp_hle::nvprofile::command();
+            larp_core::logging::flush();
+            std::process::exit(status)
+        }
     }
 }
 
