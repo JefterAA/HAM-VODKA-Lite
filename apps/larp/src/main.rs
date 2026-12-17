@@ -88,6 +88,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// HAM VODKA Lite GPU diagnostic.
+    GpuDiagnostic,
+    /// HAM VODKA Lite GPU benchmark.
+    GpuBenchmark,
     /// Summarise one PE image: headers, sections, imports, TLS, build id.
     Inspect {
         file: PathBuf,
@@ -304,6 +308,8 @@ fn main() -> Result<()> {
             }
             run::run(&exe, unimplemented, strict, execute, console, stream_budget, card_budget, &title_args)
         }
+        Command::GpuDiagnostic => larp_hle::ham_gpu_diagnostic().map_err(anyhow::Error::msg),
+        Command::GpuBenchmark => larp_hle::ham_gpu_benchmark().map_err(anyhow::Error::msg),
         Command::Config => show_config(),
         Command::Nvprofile => std::process::exit(larp_hle::nvprofile::command()),
     }

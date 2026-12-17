@@ -33,3 +33,5 @@ node_modules/
 /logs/
 /saves/
 /storage/
+/.ham-game.local.txt
+/host.rs.backup

@@ -660,6 +660,13 @@ pub extern "system" fn SetThreadGroupAffinity(
     }
 }
 
+/// Number of logical processors available to the frame recording pool.
+pub fn effective_frame_threads() -> usize {
+    bound_to()
+        .map(|m| m.count_ones() as usize)
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(8, |n| n.get()))
+}
+
 /// Caps title thread priority requests on 6-core/12-thread and smaller CPUs
 /// (`LARP_TITLE_PRIORITY_MAX`, default `1` = `THREAD_PRIORITY_ABOVE_NORMAL` on
 /// <=12 logical processors, unclamped on larger CPUs; MiniXS #501).

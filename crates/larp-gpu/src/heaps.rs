@@ -36,7 +36,7 @@
 //! empty for the next buffers (uploads keep a bounded burst reserve): made and let go every frame, they would
 //! otherwise make and release a heap at the boundary. When memory use
 //! reaches the target on a tight-budget card, the sweep can release a card
-//! spare that has stayed empty for several seconds. A heap's number stays
+//! spare of each kind after 5 seconds idle, or 1 second over budget. A heap's number stays
 //! its own while it lives (pieces name it); a released
 //! one's number is taken by the next heap made. Releasing is safe once every
 //! piece is free: a buffer's piece is given back when the host destroys the
@@ -65,6 +65,8 @@ const MOST: u64 = 32 << 20;
 const STEP: u64 = 64 << 10;
 /// Let buffers made every frame keep reusing the spare under pressure.
 const SPARE_IDLE_MS: u64 = 5_000;
+/// VGLALALA's vodka-rdna 9cd83d07: one sweep interval past the budget.
+const OVER_BUDGET_IDLE_MS: u64 = 1_000;
 
 /// A heap's size for [`Kind::CardTilesFixed`]. Port of the standalone
 /// fixed-heap sizing of LarpCity PR #5692 (commit `15e0c686`), without the
@@ -100,6 +102,7 @@ pub(crate) enum Kind {
 
 /// How many [`Kind`]s there are.
 const KINDS: usize = 5;
+const CARD_KINDS: [Kind; 2] = [Kind::Card, Kind::CardTilesFixed];
 
 /// A heap's size on a card with under [`SMALL_CARD`] of its own memory. A
 /// heap goes back only when every piece of it is free, and the buffers a
@@ -223,6 +226,26 @@ const UPLOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 const UPLOAD_LIMIT: usize = 8;
 const UPLOAD_IDLE_MS: u64 = 10_000;
 static PRESSURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LOW_RAM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn low_ram() -> bool {
+    LOW_RAM.load(Ordering::Relaxed)
+}
+
+fn ram_pressure(previous: bool, available: Option<u64>) -> bool {
+    available.map_or(previous, |bytes| bytes < if previous { 3 << 30 } else { 2 << 30 })
+}
+
+#[test]
+fn ram_pressure_requires_headroom_before_retaining_pages_again() {
+    for previous in [false, true] {
+        assert_eq!(ram_pressure(previous, None), previous);
+        assert!(ram_pressure(previous, Some((2 << 30) - 1)));
+        assert_eq!(ram_pressure(previous, Some(2 << 30)), previous);
+        assert!(!ram_pressure(previous, Some(3 << 30)));
+    }
+}
+
 
 fn needs_room(pool: &Pool) -> bool {
     pool.growth == Growth::Ready && !PRESSURE.load(Ordering::Relaxed)
@@ -258,10 +281,15 @@ fn trim_upload(empty: usize, since: Option<u64>, now: u64, pressure: bool) -> bo
 /// Trim one cold spare per tick, or all empty uploads under memory pressure.
 /// Freeing a heap can enter the driver, so release after unlocking the table.
 pub(crate) fn second() {
+    let ram = ram_pressure(low_ram(), crate::host::available_physical_ram());
+    LOW_RAM.store(ram, Ordering::Relaxed);
+    if ram {
+        crate::pager::reclaim_kept();
+    }
     if !crate::perf_flags::upload_heap_retain() && !crate::perf_flags::heap_grow_one() {
         return;
     }
-    let pressure = crate::host::host().and_then(|h| h.video_memory())
+    let pressure = ram || crate::host::host().and_then(|h| h.video_memory())
         .is_some_and(|[_, _, budget, used]| budget > 0 && used > budget / 4 * 3);
     PRESSURE.store(pressure, Ordering::Relaxed);
     if !crate::perf_flags::upload_heap_retain() {
@@ -507,25 +535,45 @@ fn release(kind: Kind, released: Option<Heap>) {
     }
 }
 
-fn spare_idle(empty_since: Option<u64>, now: u64) -> bool {
-    empty_since.is_some_and(|since| now.saturating_sub(since) >= SPARE_IDLE_MS)
+fn card_spare_idle_ms(f: crate::cardmem::Figures, tight: bool) -> Option<u64> {
+    if f.over_budget() {
+        Some(OVER_BUDGET_IDLE_MS)
+    } else if tight && f.budget != 0 && f.used >= f.target() {
+        Some(SPARE_IDLE_MS)
+    } else {
+        None
+    }
 }
 
-/// Releases a cold, fully empty DEFAULT heap under local memory pressure.
+// Adapted from hodenbaer's VODKA #1541. A pool that cannot grow may
+// still be able to serve the next allocation from its spare.
+fn trim_card_spare(growth: Growth, empty: bool, empty_since: Option<u64>, now: u64, idle_ms: u64) -> bool {
+    empty && growth.allowed(now) && empty_since.is_some_and(|since| now.saturating_sub(since) >= idle_ms)
+}
+
+/// Releases cold, fully empty DEFAULT heaps under local memory pressure.
 /// The pool lock covers the age check and removal, so a racing allocation
 /// either gets the heap and clears its age or searches for another one.
 pub(crate) fn trim_idle_card_spare() {
-    if !crate::cardmem::tight_budget() || !crate::cardmem::figures().is_some_and(|f| f.used >= f.target()) {
-        return;
-    }
+    let Some(f) = crate::cardmem::figures() else { return };
+    let Some(idle_ms) = card_spare_idle_ms(f, crate::cardmem::tight_budget()) else { return };
     let now = crate::host::now_ms();
     let released = {
         let mut pools = pools();
-        pools[Kind::Card as usize].heaps.iter_mut()
-            .find(|h| h.as_ref().is_some_and(|h| spare_idle(h.empty_since, now)))
-            .and_then(Option::take)
+        CARD_KINDS.map(|kind| {
+            let pool = &mut pools[kind as usize];
+            let growth = pool.growth;
+            let spare = pool.heaps.iter_mut()
+                .find(|h| h.as_ref().is_some_and(|h| trim_card_spare(growth, h.empty(), h.empty_since, now, idle_ms)))
+                .and_then(Option::take);
+            (kind, spare)
+        })
     };
-    release(Kind::Card, released);
+    // This sweep only runs at or above target. Reclaim before returning,
+    // even if the next memory sample would allow deferral again.
+    for (kind, spare) in released {
+        release(kind, spare);
+    }
 }
 
 #[cfg(test)]
@@ -566,12 +614,37 @@ mod tests {
     }
 
     #[test]
-    fn trim_requires_a_continuously_empty_spare() {
-        assert!(!spare_idle(None, 20_000));
-        assert!(!spare_idle(Some(1_000), 999));
-        assert!(!spare_idle(Some(1_000), 1_000 + SPARE_IDLE_MS - 1));
-        assert!(spare_idle(Some(1_000), 1_000 + SPARE_IDLE_MS));
-        assert!(!spare_idle(Some(6_001), 6_001));
+    fn only_over_budget_cards_use_the_short_spare_timeout() {
+        use crate::cardmem::Figures;
+        for (budget, tight) in [(7_u64 << 30, true), (16 << 30, false)] {
+            let f = Figures { budget, system: budget, used: 0 };
+            let normal = tight.then_some(SPARE_IDLE_MS);
+            assert_eq!(card_spare_idle_ms(Figures { used: f.target() - 1, ..f }, tight), None);
+            assert_eq!(card_spare_idle_ms(Figures { used: f.target(), ..f }, tight), normal);
+            assert_eq!(card_spare_idle_ms(Figures { used: budget, ..f }, tight), normal);
+            assert_eq!(card_spare_idle_ms(Figures { used: budget + 1, ..f }, tight), Some(OVER_BUDGET_IDLE_MS));
+        }
+        assert_eq!(card_spare_idle_ms(Figures { budget: 0, system: 0, used: 1 }, true), None);
+    }
+
+    #[test]
+    fn trim_requires_a_continuously_empty_spare_and_a_pool_that_can_grow() {
+        for kind in [Kind::Card, Kind::Upload, Kind::ReadBack, Kind::Shared, Kind::CardTilesFixed] {
+            assert_eq!(CARD_KINDS.contains(&kind), kind.on_card());
+        }
+        for idle in [SPARE_IDLE_MS, OVER_BUDGET_IDLE_MS] {
+            let cold = 1_000 + idle;
+            let trim = |growth, empty, since, now| trim_card_spare(growth, empty, since, now, idle);
+            assert!(!trim(Growth::Ready, true, None, 20_000));
+            assert!(!trim(Growth::Ready, true, Some(1_000), 999));
+            assert!(!trim(Growth::Ready, true, Some(1_000), cold - 1));
+            assert!(trim(Growth::Ready, true, Some(1_000), cold));
+            assert!(!trim(Growth::Ready, false, Some(1_000), cold));
+            assert!(!trim(Growth::Ready, true, Some(cold), cold));
+            assert!(!trim(Growth::Unsupported, true, Some(1_000), cold));
+            assert!(!trim(Growth::RetryAfter(cold + 1), true, Some(1_000), cold));
+            assert!(trim(Growth::RetryAfter(cold), true, Some(1_000), cold));
+        }
     }
 
     #[test]

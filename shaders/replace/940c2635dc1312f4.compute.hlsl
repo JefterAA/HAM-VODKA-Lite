@@ -1,3 +1,6 @@
+#if HAM_SKY_MODE == 1
+#include "ham_sky.hlsli"
+#endif
 // 940c2635dc1312f4, compute: Screen-Space Radiance Probe GI sampling — SSS/translucent tile pass
 // (tile list 1: reservoir resampling, L2 SH irradiance with bent-normal cone clamping,
 //  material/SSS translucency decode + back-lit RGB9E5 probe radiance, distant sky fallback,
@@ -522,8 +525,10 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
         }
     }
 
-    const bool noProbeFound  = (risWeightSum == 0.0f);
     const int  selectedProbe = select(risIdx != -1, risIdx, bestFallbackIdx);
+    // A zero RIS weight can still have a valid nearest probe.
+    const bool hasProbe = selectedProbe >= 0;
+    const bool noProbeFound = !hasProbe || risWeightSum == 0.0f;
 
     // 7. 5-tap bent-normal cross filter and cone-clamped L2 SH basis.
     Texture2D<float4> bentNormTex = ResourceDescriptorHeap[min(table_word_at(t0Base, 3200u), NULL_VIEW_SLOT)];
@@ -541,7 +546,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     float invBnW   = 1.0f / (1.0f + wR + wL + wD + wU);
     float3 bnAvg   = (bnC + wR * bnR + wL * bnL + wD * bnD + wU * bnU) * invBnW;
     float bnLenAvg = (length(bnC) + wR * length(bnR) + wL * length(bnL) + wD * length(bnD) + wU * length(bnU)) * invBnW;
-    float3 bentVec = normalize(bnAvg) * bnLenAvg;
+    float3 bentVec = bnAvg * rsqrt(max(dot(bnAvg, bnAvg), 1e-12f)) * bnLenAvg;
     float  bentLen = length(bentVec);
 
     float4 cbMain224 = asfloat(cbMain.Load4(min(cbMainBase + 224u, RAW_MAX_OFFSET)));
@@ -553,7 +558,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
         float camScale = asfloat(cbCam.Load(min(cbCamBase + 84u, RAW_MAX_OFFSET))); // +80 .y
         float distT    = saturate(0.0500000007f * camScale * cam68.y * invLinearZ);
         float pExp     = lerp(cbMain224.x, select(isFoliage, cbMain224.y, bentPowDefault), distT);
-        aoFinal        = exp2(pExp * log2(bentLen));
+        aoFinal        = exp2(pExp * log2(max(bentLen, 1e-6f)));
 
         float aoWeight = asfloat(cbMain.Load(min(cbMainBase + 220u, RAW_MAX_OFFSET))); // +208 .w
         if (hasTrans)
@@ -563,10 +568,13 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
         }
         float aoBlend = mad(aoWeight, aoFinal - 1.0f, 1.0f);
         coneCos       = saturate(1.0f - aoBlend);
-        if (aoBlend > 0.0f)
+        if (aoBlend > 0.0f && aoFinal > 1e-6f)
         {
             float3 bentUnit = bentVec / aoFinal;
-            shDir = normalize(lerp(bentUnit, N, aoBlend));
+            float3 direction = lerp(bentUnit, N, aoBlend);
+            float lenSq = dot(direction, direction);
+            if (lenSq > 1e-12f)
+                shDir = direction * rsqrt(lenSq);
         }
     }
 
@@ -606,7 +614,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
                    select(k == 1u, topWeight.y,
                    select(k == 2u, topWeight.z,
                    select(k == 3u, topWeight.w, 0.0f))));
-        bool active = select(isFallback, shWSum == 0.0f, (pw > 0.0f) & (pid != -1));
+        bool active = (pid >= 0) && select(isFallback, shWSum == 0.0f, pw > 0.0f);
         if (active)
         {
             float3 rgb = eval_probe_sh(shBuf, shBase, pid, shB);
@@ -660,7 +668,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
                        select(k == 1u, topWeight.y,
                        select(k == 2u, topWeight.z,
                        select(k == 3u, topWeight.w, 0.0f))));
-            bool active = select(isFb, transWSum == 0.0f, pw > 0.0f);
+            bool active = (pid >= 0) && select(isFb, transWSum == 0.0f, pw > 0.0f);
             if (active)
             {
                 float3 rgb = unpack_rgb9e5(asuint(transProbeBuf[min(asuint(pid), BUF_MAX_INDEX)].x));
@@ -691,6 +699,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     float3 ambientTint = asfloat(giBuf.Load3(raw_off(giBase, 2016u)));
     diffIrr = mad(ambientTint, distFade * foliageMask, diffIrr);
 
+#if HAM_SKY_MODE != 2
     float skyWeight = asfloat(giBuf.Load(raw_off(giBase, 1860u)));
     if (skyWeight > 0.0f)
     {
@@ -722,10 +731,16 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
             float t = saturate(mad(skyCircle.z, dist2D, -skyCircle.w) / (1.0f - skyCircle.w));
             radialFade = mad(t * t, mad(-2.0f, t, 3.0f), 9.99999975e-05f);
         }
+#if HAM_SKY_MODE == 1
+        skyContrib = ham_filter_sky(skyContrib, aoFinal, N.z);
+#endif
         diffIrr = mad(skyContrib, radialFade, diffIrr);
     }
+#endif
 
     float3 diffFinal = (diffIrr * hfTint) * expCur.y;
+    if (any((asuint(diffFinal) & 0x7f800000u) == 0x7f800000u))
+        diffFinal = 0.0f;
     if (packFlag != 0u)
     {
         RWTexture2D<float4> outDiffP = ResourceDescriptorHeap[min(tab1_448.y, NULL_VIEW_SLOT)];
@@ -740,9 +755,11 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     // 11. Store GI roughness/probe-age metadata.
     const uint probeMetaIdx = min(asuint(selectedProbe), BUF_MAX_INDEX);
     Buffer<float4> probeAgeBuf = ResourceDescriptorHeap[min(tab0_1472.x, NULL_VIEW_SLOT)];
-    uint  ageByte = asuint(probeAgeBuf[probeMetaIdx].y);
+    uint ageByte = 0u;
+    if (hasProbe)
+        ageByte = asuint(probeAgeBuf[probeMetaIdx].y);
     float agePow  = asfloat(cbMain.Load(min(cbMainBase + 128u, RAW_MAX_OFFSET)));
-    float ageVal  = exp2(agePow * log2(mad(-0.00392156886f, (float)ageByte, 1.0f)));
+    float ageVal  = hasProbe && ageByte < 255u ? exp2(agePow * log2(mad(-0.00392156886f, (float)ageByte, 1.0f))) : 0.0f;
 
     float bentDotN = saturate(1.17647052f * dot(shDir * bentLen, N));
     uint  metaWord = select(noProbeFound, 128u, 0u) | ((uint)(7.0f * bentDotN) << 4u) | (uint)(15.0f * ageVal);
@@ -757,12 +774,41 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
     const bool isEvenPix = ((pixX | pixY) & 1u) == 0u;
 
     RWTexture2D<float4> outSpec1Tex = ResourceDescriptorHeap[min(tab1_320.z, NULL_VIEW_SLOT)];
+    // Keep diffuse sky/ambient above. Clear only the outputs this pixel
+    // owns, avoiding stale reflections and an atlas read with index -1.
+    if (!hasProbe)
+    {
+        outSpec1Tex[pix] = 0.0f;
+        if (doSpec2)
+        {
+            RWTexture2D<float4> noSpec = ResourceDescriptorHeap[min(tab1_320.w, NULL_VIEW_SLOT)];
+            noSpec[pix] = 0.0f;
+        }
+        if (isEvenPix)
+        {
+            RWTexture2D<float4> noHalf = ResourceDescriptorHeap[min(tab1_448.z, NULL_VIEW_SLOT)];
+            noHalf[pix >> 1u] = 0.0f;
+        }
+        return;
+    }
+    uint3 selProbeRaw = 0u;
+#if HAM_PROBE_MODE == 2
+    // Only suppress the two probe reflection lobes. Keep the depth
+    // metadata below for the next pass, including on even pixels.
+    outSpec1Tex[pix] = 0.0f;
+    if (doSpec2)
+    {
+        RWTexture2D<float4> outSpec2Tex = ResourceDescriptorHeap[min(tab1_320.w, NULL_VIEW_SLOT)];
+        outSpec2Tex[pix] = 0.0f;
+    }
+    if (isEvenPix)
+        selProbeRaw = probeBuf.Load3(raw_off(probeBase, asuint(selectedProbe) * 12u));
+#else
     if (!doSpec1)
     {
         outSpec1Tex[pix] = 0.0f;
     }
 
-    uint3 selProbeRaw = 0u;
     if (doSpec1 | doSpec2 | isEvenPix)
     {
         selProbeRaw = probeBuf.Load3(raw_off(probeBase, asuint(selectedProbe) * 12u));
@@ -818,7 +864,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
             poly = mad(poly, t, 0.636226535f);
             float phi = select(ax < ay, mad(-poly, t, 0.999995947f), mad(poly, t, 4.06758545e-06f));
 
-            float r  = sqrt(1.0f - abs(lz));
+            float r  = sqrt(saturate(1.0f - abs(lz)));
             float v  = r * phi;
             float u  = mad(r, -phi, r);
             float eu = asfloat(asuint(select(lz < 0.0f, 1.0f - v, u)) ^ (asuint(lx) & 0x80000000u));
@@ -826,19 +872,32 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
             float2 octUV = mad(float2(eu + ev, eu - ev), 0.5f, 0.5f);
 
             float mipF    = min(2.0f, log2(mad(8.0f, max(0.0f, mad(mipScale, rSq, -0.125f)), 1.0f)));
+#if HAM_PROBE_MODE == 1
+            // One bilinear lookup in the nearest mip, clamped inside its atlas tile.
+            float mip0 = floor(mipF + 0.5f);
+#else
             float mip0    = min(3.0f, floor(mipF));
             float mip1    = min(3.0f, mip0 + 1.0f);
             float mipFrac = frac(mipF);
+#endif
 
             float res0 = (float)(8u >> ((uint)mip0 & 31u));
             float2 uv0 = mad(8.0f * clamp(octUV * res0, 0.5f, res0 - 0.5f), 1.0f / res0, tileXY) * invAtlasSize;
             float3 s0rgb = probeAtlasTex.SampleLevel(s0, uv0, mip0).xyz;
 
+#if HAM_PROBE_MODE == 1
+            // The no-hit probe can see sky through walls. Temper only
+            // excess blue, with the strongest attenuation on rough surfaces.
+            float3 specRGB = max(s0rgb, 0.0f);
+            float excess = max(0.0f, specRGB.b - max(specRGB.r, specRGB.g));
+            specRGB.b -= excess * mad(0.45f, saturate(rSq), 0.30f);
+#else
             float res1 = (float)(8u >> ((uint)mip1 & 31u));
             float2 uv1 = mad(8.0f * clamp(octUV * res1, 0.5f, res1 - 0.5f), 1.0f / res1, tileXY) * invAtlasSize;
             float3 s1rgb = probeAtlasTex.SampleLevel(s0, uv1, mip1).xyz;
 
             float3 specRGB = lerp(s0rgb, s1rgb, mipFrac);
+#endif
             if (sp == 0u)
             {
                 float x   = min(10.0f, 0.0199999996f * linearZ);
@@ -849,7 +908,11 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
                     ? asfloat(cbMain.Load2(min(cbMainBase + 240u, RAW_MAX_OFFSET)))
                     : cbMain224.zw;
                 float aoExp   = max(specAo.x, specAo.y * (th * th));
+#if HAM_PROBE_MODE == 1
+                float aoScale = exp2(log2(max(bentDotN, 1e-6f)) * max(aoExp, 0.0f));
+#else
                 float aoScale = exp2(log2(saturate(bentDotN)) * aoExp);
+#endif
                 outSpec1Tex[pix] = float4(specRGB * aoScale, 0.0f);
             }
             else
@@ -860,6 +923,7 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
         }
     }
 
+#endif
     // 13. Half-resolution 6-5-5 probe depth-offset output (even pixels only).
     if (isEvenPix)
     {
@@ -876,7 +940,8 @@ void main(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID)
         float c0 = saturate((float)(p16 & 63u) * 0.0158730168f);
         float c1 = saturate((float)((p16 >> 6u) & 31u) * 0.0322580636f);
         float c2 = saturate((float)((p16 >> 11u) & 31u) * 0.0322580636f);
-        c0 = saturate(mad(invRange, c0, dz) / invRange);
+        if (abs(invRange) > 1e-8f)
+            c0 = saturate(mad(invRange, c0, dz) / invRange);
 
         uint packed16 = (uint)(63.0f * c0) | ((uint)(31.0f * c1) << 6u) | ((uint)(31.0f * c2) << 11u);
         RWTexture2D<float4> outHalfTex = ResourceDescriptorHeap[min(tab1_448.z, NULL_VIEW_SLOT)];
